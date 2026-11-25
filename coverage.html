@@ -91,21 +91,25 @@
 				
 				<option value="file17">github.com/emer/simmer/enumgen.go (44.4%)</option>
 				
-				<option value="file18">github.com/emer/simmer/jobs.go (17.0%)</option>
+				<option value="file18">github.com/emer/simmer/jobs.go (16.7%)</option>
 				
-				<option value="file19">github.com/emer/simmer/kube.go (39.8%)</option>
+				<option value="file19">github.com/emer/simmer/kube.go (38.4%)</option>
 				
-				<option value="file20">github.com/emer/simmer/project.go (73.7%)</option>
+				<option value="file20">github.com/emer/simmer/kubebatch.go (26.4%)</option>
 				
-				<option value="file21">github.com/emer/simmer/results.go (37.0%)</option>
+				<option value="file21">github.com/emer/simmer/paths.go (77.6%)</option>
 				
-				<option value="file22">github.com/emer/simmer/simmer.go (78.5%)</option>
+				<option value="file22">github.com/emer/simmer/project.go (73.7%)</option>
 				
-				<option value="file23">github.com/emer/simmer/slurm.go (4.1%)</option>
+				<option value="file23">github.com/emer/simmer/results.go (37.0%)</option>
 				
-				<option value="file24">github.com/emer/simmer/submit.go (0.0%)</option>
+				<option value="file24">github.com/emer/simmer/simmer.go (78.5%)</option>
 				
-				<option value="file25">github.com/emer/simmer/typegen.go (5.9%)</option>
+				<option value="file25">github.com/emer/simmer/slurm.go (4.1%)</option>
+				
+				<option value="file26">github.com/emer/simmer/submit.go (8.5%)</option>
+				
+				<option value="file27">github.com/emer/simmer/typegen.go (5.9%)</option>
 				
 				</select>
 			</div>
@@ -3553,6 +3557,8 @@ type Project struct {
 
         // Package is the parent package: e.g., github.com/emer/axon/v2
         // This is used to update the go.mod, along with the Version.
+        // If empty, the module path in go.mod is used for rewriting the
+        // project's import paths in the job (and nothing is fetched).
         Package string
 
         // Server has server parameters.
@@ -3583,7 +3589,10 @@ type Project struct {
         ExtraDirs []string
 
         // CodeDirs has subdirs with code to upload with job submit;
-        // go.mod auto-updated to use.
+        // go.mod auto-updated to use. A dir outside the project dir in the
+        // same module, e.g., ../conflict/cfenv for a package shared with a
+        // sibling sim, goes inside the job without its leading ../ elements
+        // (at conflict/cfenv), and its imports are rewritten to use that copy.
         CodeDirs []string
 
         // ExtraGoGet is an extra package to do "go get" with, for launching the job.
@@ -4067,9 +4076,16 @@ func (sr *Simmer) Status() { //types:add
         sr.Jobs()
         dpath := filepath.Join(sr.DataRoot, "jobs")
         ds := fsx.Dirs(dpath)
-        for _, jid := range ds </span>{
-                <span class="cov0" title="0">sr.JobStatus(jid, false) // true = update all -- for format and status edits
-</span>        }
+        switch sr.Project.Server.Server </span>{
+        case Kube, Astera: // in batches: each kubectl or actl call is slow
+                <span class="cov0" title="0">if err := sr.kubeStatusJobs(ds); err != nil </span>{
+                        <span class="cov0" title="0">core.ErrorSnackbar(sr, err)
+</span>                }
+        default:
+                <span class="cov0" title="0">for _, jid := range ds </span>{
+                        <span class="cov0" title="0">sr.JobStatus(jid, false) // true = update all -- for format and status edits
+</span>                }
+        }
         <span class="cov0" title="0">core.MessageSnackbar(sr, "Jobs Status completed")
         sr.UpdateSims()</span>
 }
@@ -4101,9 +4117,16 @@ func (sr *Simmer) Fetch() { //types:add
                 <span class="cov0" title="0">dpath := filepath.Join(sr.DataRoot, "jobs")
                 jobs = fsx.Dirs(dpath)
 </span>        }
-        <span class="cov0" title="0">for _, jid := range jobs </span>{
-                <span class="cov0" title="0">sr.FetchJob(jid, false)
-</span>        }
+        <span class="cov0" title="0">switch sr.Project.Server.Server </span>{
+        case Kube, Astera: // in one batch: each kubectl call is slow
+                <span class="cov0" title="0">if err := sr.kubeFetchJobs(jobs, false); err != nil </span>{
+                        <span class="cov0" title="0">core.ErrorSnackbar(sr, err)
+</span>                }
+        default:
+                <span class="cov0" title="0">for _, jid := range jobs </span>{
+                        <span class="cov0" title="0">sr.FetchJob(jid, false)
+</span>                }
+        }
         <span class="cov0" title="0">core.MessageSnackbar(sr, "Fetch Jobs completed")
         sr.UpdateSims()</span>
 }
@@ -4333,6 +4356,7 @@ import (
         "slices"
         "strconv"
         "strings"
+        "sync"
         "time"
 
         "cogentcore.org/core/base/errors"
@@ -4536,13 +4560,17 @@ func (sr *Simmer) kubeHelper() (string, error) {
         <span class="cov0" title="0">sr.kubeEnv()
         ns := sr.kubeNamespace()
         pod := sr.kubeHelperName()
-        jp := "jsonpath={.status.phase}"
+        if helperReady(ns + "/" + pod) </span>{
+                <span class="cov0" title="0">return pod, nil
+</span>        }
+        <span class="cov0" title="0">jp := "jsonpath={.status.phase}"
         phase := goalrun.Output("kubectl", "-n", ns, "get", "pod", pod, "--ignore-not-found", "-o", jp)
         if err := goalError(); err != nil </span>{
                 <span class="cov0" title="0">return pod, err
 </span>        }
         <span class="cov0" title="0">if phase == "Running" </span>{
-                <span class="cov0" title="0">return pod, nil
+                <span class="cov0" title="0">setHelperReady(ns+"/"+pod, true)
+                return pod, nil
 </span>        }
         <span class="cov0" title="0">if phase == "" </span>{
                 <span class="cov0" title="0">fmt.Println("Simmer: creating the helper pod:", pod)
@@ -4554,7 +4582,46 @@ func (sr *Simmer) kubeHelper() (string, error) {
                 os.Remove(mf)
 </span>        }
         <span class="cov0" title="0">goalrun.Run("kubectl", "-n", ns, "wait", "--for=condition=Ready", "pod/"+pod, "--timeout=180s")
-        return pod, goalError()</span>
+        err := goalError()
+        setHelperReady(ns+"/"+pod, err == nil)
+        return pod, err</span>
+}
+
+// helperChecked has the time each helper pod (namespace/name) was last
+// found to be running, so that it is checked (one kubectl call) at most
+// every [helperCheckInterval], not before every exec.
+var (
+        helperMu      sync.Mutex
+        helperChecked = map[string]time.Time{}
+)
+
+const helperCheckInterval = 2 * time.Minute
+
+// helperError returns err, after which the helper pod is checked again
+// before the next exec, if err is not nil.
+func (sr *Simmer) helperError(err error) error {
+        <span class="cov0" title="0">if err != nil </span>{
+                <span class="cov0" title="0">setHelperReady(sr.kubeNamespace()+"/"+sr.kubeHelperName(), false)
+</span>        }
+        <span class="cov0" title="0">return err</span>
+}
+
+func helperReady(key string) bool {
+        <span class="cov0" title="0">helperMu.Lock()
+        defer helperMu.Unlock()
+        return time.Since(helperChecked[key]) &lt; helperCheckInterval
+</span>}
+
+// setHelperReady records that the helper pod is running (ok), or that it
+// must be checked again before the next exec (!ok, after an error).
+func setHelperReady(key string, ok bool) {
+        <span class="cov0" title="0">helperMu.Lock()
+        defer helperMu.Unlock()
+        if ok </span>{
+                <span class="cov0" title="0">helperChecked[key] = time.Now()
+</span>        } else {
+                <span class="cov0" title="0">delete(helperChecked, key)
+</span>        }
 }
 
 // kubeExec runs the given sh script in the helper pod, returning its output.
@@ -4565,7 +4632,7 @@ func (sr *Simmer) kubeExec(script string) (string, error) {
 </span>        }
         <span class="cov0" title="0">ns := sr.kubeNamespace()
         out := goalrun.Output("kubectl", "-n", ns, "exec", pod, "--", "sh", "-c", script, "&lt;", "/dev/null")
-        return out, goalError()</span>
+        return out, sr.helperError(goalError())</span>
 }
 
 // kubeExecTo runs the given sh script in the helper pod, with its output
@@ -4577,7 +4644,7 @@ func (sr *Simmer) kubeExecTo(script, file string) error {
 </span>        }
         <span class="cov0" title="0">ns := sr.kubeNamespace()
         goalrun.Run("kubectl", "-n", ns, "exec", pod, "--", "sh", "-c", script, "&lt;", "/dev/null", "&gt;", file)
-        return goalError()</span>
+        return sr.helperError(goalError())</span>
 }
 
 // kubeExecFrom runs the given sh script in the helper pod, with its input
@@ -4589,7 +4656,7 @@ func (sr *Simmer) kubeExecFrom(script, file string) error {
 </span>        }
         <span class="cov0" title="0">ns := sr.kubeNamespace()
         goalrun.Run("kubectl", "-n", ns, "exec", "-i", pod, "--", "sh", "-c", script, "&lt;", file)
-        return goalError()</span>
+        return sr.helperError(goalError())</span>
 }
 
 // kubeShell is the kubesh command of the terminal: it runs an interactive
@@ -4656,6 +4723,14 @@ func (sr *Simmer) WriteKubeScript(w io.Writer, jid, args string) {
         fmt.Fprintf(w, "NRUNS=%d\n", nruns)
         fmt.Fprintf(w, "export GOCACHE=%s GOMODCACHE=%s\n", shq(gohome+"/cache"), shq(gohome+"/mod"))
         fmt.Fprintf(w, "export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp} # for glfw, which the sims link\n")
+</span>        // gomlx XLA downloads its PJRT plugins and the CUDA libraries (~2.5 GB)
+        // into ~/.cache/go-xla, and installs them in ~/.local/lib/go-xla, if they
+        // are not there. A link to the shared volume for the download cache makes
+        // the downloads once for all jobs (the files are hash checked); the install
+        // stays local, because the CUDA install removes a directory with its open
+        // lock file in it, which fails on NFS.
+        <span class="cov8" title="1">fmt.Fprintf(w, "X=%s # gomlx XLA download cache, shared by all jobs\n", shq(gohome+"/go-xla-cache"))
+        fmt.Fprintf(w, "mkdir -p \"$X\" \"$HOME/.cache\" &amp;&amp; { [ -e \"$HOME/.cache/go-xla\" ] || ln -s \"$X\" \"$HOME/.cache/go-xla\"; }\n")
         fmt.Fprintf(w, "mkdir -p \"$R\" \"$GOCACHE\" \"$GOMODCACHE\"\n")
         fmt.Fprintf(w, "cd \"$R\" || exit 1\n")
         fmt.Fprintf(w, "finish() {\n")
@@ -5041,6 +5116,378 @@ func (sr *Simmer) QueueKube() {
 </pre>
 		
 		<pre class="file" id="file20" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+        "fmt"
+        "io"
+        "os"
+        "os/exec"
+        "path"
+        "path/filepath"
+        "strings"
+
+        "cogentcore.org/core/base/errors"
+        "cogentcore.org/lab/goal/goalib"
+        "github.com/emer/simmer/baremetal"
+)
+
+// The Kube and Astera servers are reached through kubectl and actl, which
+// take one to two seconds per call, so the status and fetch of many jobs
+// is done in batches: one listing of the server jobs, and one exec in the
+// helper pod for the files of all the jobs, instead of several calls per job.
+
+// kubeStatusFiles are the globs of the files of a job that its status is
+// computed from, and copied (except the per-run .start and .exit files),
+// relative to its results directory.
+var kubeStatusFiles = []string{"job.start", "job.end", "job.*.start", "job.*.exit", "job.build", "job.*.out", "job.label"}
+
+// kubeJobsRoot returns the jobs directory of the project on the shared
+// volume.
+func (sr *Simmer) kubeJobsRoot() string {
+        <span class="cov0" title="0">return path.Dir(sr.KubeJobPath("x"))
+</span>}
+
+// kubeFilesScript returns a sh script that writes a tar.gz of the files of
+// the given jobs that match the given globs (relative to each job
+// directory), with paths jid/file, to stdout (nothing if there are none).
+func kubeFilesScript(root string, jids, globs []string) string {
+        <span class="cov8" title="1">var b strings.Builder
+        fmt.Fprintf(&amp;b, "cd %s || exit 1\nset --\nfor j in", shq(root))
+        for _, j := range jids </span>{
+                <span class="cov8" title="1">b.WriteString(" " + shq(j))
+</span>        }
+        <span class="cov8" title="1">b.WriteString("; do for f in")
+        for _, g := range globs </span>{
+                <span class="cov8" title="1">b.WriteString(" \"$j\"/" + g)
+</span>        }
+        <span class="cov8" title="1">b.WriteString("; do [ -f \"$f\" ] &amp;&amp; set -- \"$@\" \"$f\"; done; done\n[ $# -gt 0 ] &amp;&amp; tar czf - \"$@\"\ntrue")
+        return b.String()</span>
+}
+
+// kubeFetchFiles downloads the files of the given jobs that match the
+// given globs into dir, as dir/jid/file, in one exec in the helper pod.
+func (sr *Simmer) kubeFetchFiles(jids, globs []string, dir string) error {
+        <span class="cov0" title="0">if len(jids) == 0 </span>{
+                <span class="cov0" title="0">return nil
+</span>        }
+        <span class="cov0" title="0">tgz, err := os.CreateTemp("", "simmer-fetch-*.tgz")
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">tgz.Close()
+        defer os.Remove(tgz.Name())
+        if err := sr.kubeExecTo(kubeFilesScript(sr.kubeJobsRoot(), jids, globs), tgz.Name()); err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">fi, err := os.Stat(tgz.Name())
+        if err != nil || fi.Size() == 0 </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">f, err := os.Open(tgz.Name())
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">defer f.Close()
+        return untarJobs(f, dir, jids)</span>
+}
+
+// untarJobs extracts a tar.gz of job files (jid/file) into dir, making the
+// directories of the jobs first ([baremetal.Untar] does not make them).
+func untarJobs(r io.Reader, dir string, jids []string) error {
+        <span class="cov8" title="1">for _, jid := range jids </span>{
+                <span class="cov8" title="1">if err := os.MkdirAll(filepath.Join(dir, jid), 0750); err != nil </span>{
+                        <span class="cov0" title="0">return err
+</span>                }
+        }
+        <span class="cov8" title="1">return baremetal.Untar(r, dir, true)</span>
+}
+
+// kubeServerStatus returns the status line of each server job (Kube Job
+// or Astera Entry), by name, from one listing.
+func (sr *Simmer) kubeServerStatus() (map[string]string, error) {
+        <span class="cov0" title="0">sr.kubeEnv()
+        var out string
+        var err error
+        if sr.Project.Server.Server == Astera </span>{
+                <span class="cov0" title="0">out, err = sr.asteraActl("queue", "list")
+</span>        } else {
+                <span class="cov0" title="0">var b []byte
+                b, err = exec.Command("kubectl", "-n", sr.kubeNamespace(), "get", "jobs", "--no-headers", "-o", "wide").Output()
+                out = string(b)
+</span>        }
+        <span class="cov0" title="0">return parseServerStatus(out), err</span>
+}
+
+// parseServerStatus parses a listing of server jobs (actl queue list or
+// kubectl get jobs), with the job name first on each line, into a map
+// from name to the line, with its fields separated by single spaces.
+func parseServerStatus(out string) map[string]string {
+        <span class="cov8" title="1">m := map[string]string{}
+        for _, ln := range goalib.SplitLines(out) </span>{
+                <span class="cov8" title="1">fs := strings.Fields(ln)
+                if len(fs) == 0 || fs[0] == "NAME" </span>{
+                        <span class="cov8" title="1">continue</span>
+                }
+                <span class="cov8" title="1">m[fs[0]] = strings.Join(fs, " ")</span>
+        }
+        <span class="cov8" title="1">return m</span>
+}
+
+// runsStatus returns the status of a job from the names of its status
+// files (see [kubeStatusFiles]) and the contents of its per-run .exit
+// files, as for [Simmer.kubeRunsStatus]: Pending, Running:n, Failed:n
+// (once all the runs are done), or Done.
+func runsStatus(files []string, exits map[string]string, nruns int) string {
+        <span class="cov8" title="1">nruns = max(nruns, 1)
+        nstart, nexit, nfail := 0, 0, 0
+        for _, f := range files </span>{
+                <span class="cov8" title="1">switch </span>{
+                case f == "job.start" || f == "job.end":<span class="cov8" title="1"></span>
+                case strings.HasSuffix(f, ".start"):
+                        <span class="cov8" title="1">nstart++</span>
+                case strings.HasSuffix(f, ".exit"):
+                        <span class="cov8" title="1">nexit++
+                        if strings.TrimSpace(exits[f]) != "0" </span>{
+                                <span class="cov8" title="1">nfail++
+</span>                        }
+                }
+        }
+        <span class="cov8" title="1">switch </span>{
+        case nexit &gt;= nruns &amp;&amp; nfail &gt; 0:
+                <span class="cov8" title="1">return statusCount("Failed", nfail, nruns)</span>
+        case nexit &gt;= nruns:
+                <span class="cov8" title="1">return "Done"</span>
+        case nstart &gt; 0:
+                <span class="cov8" title="1">return statusCount("Running", nstart-nexit, nruns)</span>
+        }
+        <span class="cov8" title="1">return "Pending"</span>
+}
+
+// kubeStatusJobs updates the status of the given Kube or Astera jobs, as
+// [Simmer.JobStatus] does for each, with one listing of the server jobs
+// and one exec in the helper pod for the files of all of them. Jobs that
+// are done are fetched, also in one exec ([Simmer.kubeFetchJobs]).
+func (sr *Simmer) kubeStatusJobs(jids []string) error {
+        <span class="cov0" title="0">sr.kubeStart()
+        var todo []string
+        for _, jid := range jids </span>{
+                <span class="cov0" title="0">jpath := sr.JobPath(jid)
+                if strings.TrimSpace(goalib.ReadFile(filepath.Join(jpath, "job.job"))) == "" </span>{
+                        <span class="cov0" title="0">continue</span> // not a submitted job
+                }
+                <span class="cov0" title="0">switch goalib.ReadFile(filepath.Join(jpath, "job.status")) </span>{
+                case "Finalized", "Fetched", "Canceled":
+                        <span class="cov0" title="0">continue</span>
+                }
+                <span class="cov0" title="0">todo = append(todo, jid)</span>
+        }
+        <span class="cov0" title="0">if len(todo) == 0 </span>{
+                <span class="cov0" title="0">return nil
+</span>        }
+        <span class="cov0" title="0">sstats, serr := sr.kubeServerStatus()
+        tmp, err := os.MkdirTemp("", "simmer-status-")
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">defer os.RemoveAll(tmp)
+        if err := sr.kubeFetchFiles(todo, kubeStatusFiles, tmp); err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">var done []string
+        for _, jid := range todo </span>{
+                <span class="cov0" title="0">jpath := sr.JobPath(jid)
+                if st, ok := sstats[strings.TrimSpace(goalib.ReadFile(filepath.Join(jpath, "job.job")))]; ok </span>{
+                        <span class="cov0" title="0">goalib.WriteFile(filepath.Join(jpath, "job.squeue"), st)
+</span>                }
+                <span class="cov0" title="0">src := filepath.Join(tmp, jid)
+                ents, _ := os.ReadDir(src)
+                var files []string
+                exits := map[string]string{}
+                for _, e := range ents </span>{
+                        <span class="cov0" title="0">f := e.Name()
+                        files = append(files, f)
+                        b, _ := os.ReadFile(filepath.Join(src, f))
+                        switch </span>{
+                        case strings.HasSuffix(f, ".exit"):
+                                <span class="cov0" title="0">exits[f] = string(b)</span>
+                        case f != "job.start" &amp;&amp; f != "job.end" &amp;&amp; strings.HasSuffix(f, ".start"):<span class="cov0" title="0"></span>
+                        case f == "job.start" || f == "job.end":
+                                <span class="cov0" title="0">goalib.WriteFile(filepath.Join(jpath, f), strings.TrimSpace(string(b)))</span>
+                        default: // the outputs and the label
+                                <span class="cov0" title="0">errors.Log(os.WriteFile(filepath.Join(jpath, f), b, 0644))</span>
+                        }
+                }
+                <span class="cov0" title="0">sstat := runsStatus(files, exits, sr.jobNRuns(jid))
+                if sstat == "Done" </span>{
+                        <span class="cov0" title="0">sstat = "Finalized"
+                        done = append(done, jid)
+</span>                }
+                <span class="cov0" title="0">goalib.WriteFile(filepath.Join(jpath, "job.status"), sstat)</span>
+        }
+        <span class="cov0" title="0">ferr := sr.kubeFetchJobs(done, false)
+        for _, jid := range todo </span>{
+                <span class="cov0" title="0">sr.GetMeta(jid)
+</span>        }
+        <span class="cov0" title="0">return errors.Join(serr, ferr)</span>
+}
+
+// kubeFetchJobs downloads the results files ([Project.FetchFiles]) of the
+// given Kube or Astera jobs, with the outputs of their builds and runs, in
+// one exec in the helper pod, as [Simmer.FetchJobKube] does for each.
+// Already Fetched jobs are skipped unless force is true.
+func (sr *Simmer) kubeFetchJobs(jids []string, force bool) error {
+        <span class="cov0" title="0">sr.kubeStart()
+        var todo []string
+        for _, jid := range jids </span>{
+                <span class="cov0" title="0">if !force &amp;&amp; goalib.ReadFile(filepath.Join(sr.JobPath(jid), "job.status")) == "Fetched" </span>{
+                        <span class="cov0" title="0">continue</span>
+                }
+                <span class="cov0" title="0">todo = append(todo, jid)</span>
+        }
+        <span class="cov0" title="0">if len(todo) == 0 </span>{
+                <span class="cov0" title="0">return nil
+</span>        }
+        <span class="cov0" title="0">globs := strings.Fields(sr.Project.FetchFiles + " " + kubeOutputFiles)
+        if err := sr.kubeFetchFiles(todo, globs, filepath.Join(sr.DataRoot, "jobs")); err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">for _, jid := range todo </span>{
+                <span class="cov0" title="0">jpath := sr.JobPath(jid)
+                if goalib.ReadFile(filepath.Join(jpath, "job.status")) == "Finalized" </span>{
+                        <span class="cov0" title="0">goalib.WriteFile(filepath.Join(jpath, "job.status"), "Fetched")
+                        goalib.ReplaceInFile(filepath.Join(jpath, "dbmeta.toml"), "\"Finalized\"", "\"Fetched\"")
+</span>                }
+        }
+        <span class="cov0" title="0">return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file21" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
+        "os"
+        "path"
+        "path/filepath"
+        "slices"
+        "strings"
+
+        "golang.org/x/mod/modfile"
+)
+
+// importRewrite is an import path rewrite for the job copies of the
+// .go files: Old (in the original module) becomes New (in the job module).
+type importRewrite struct {
+        Old, New string
+}
+
+// modulePath returns the module path in the go.mod file in dir,
+// or "" if there is none.
+func modulePath(dir string) string {
+        <span class="cov8" title="1">b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+        if err != nil </span>{
+                <span class="cov0" title="0">return ""
+</span>        }
+        <span class="cov8" title="1">return modfile.ModulePath(b)</span>
+}
+
+// jobCodeDir returns where code dir ed (relative to the project dir)
+// goes in the job: ed without its leading "../" elements, so that a
+// code dir outside the project dir (e.g., ../conflict/cfenv for a
+// package shared with a sibling sim) is inside the job, at conflict/cfenv.
+func jobCodeDir(ed string) string {
+        <span class="cov8" title="1">ed = filepath.ToSlash(filepath.Clean(ed))
+        for strings.HasPrefix(ed, "../") </span>{
+                <span class="cov8" title="1">ed = ed[3:]
+</span>        }
+        <span class="cov8" title="1">return ed</span>
+}
+
+// importRewrites returns the import path rewrites for a job of the
+// project in startDir, in the module in gomodDir, whose import path is
+// origBase (the Package, or the module path). The project's packages
+// (origBase + its dir in the module) go to projPath, and code dirs
+// outside the project dir go to projPath + [jobCodeDir].
+// They are in order of decreasing Old length, so the most specific
+// rewrite applies first.
+func importRewrites(origBase, gomodDir, startDir, projPath string, codeDirs []string) []importRewrite {
+        <span class="cov8" title="1">subDir := filepath.ToSlash(strings.TrimPrefix(startDir, gomodDir))
+        rws := []importRewrite{{Old: path.Join(origBase, subDir), New: projPath}}
+        for _, ed := range codeDirs </span>{
+                <span class="cov8" title="1">jd := jobCodeDir(ed)
+                if jd == filepath.ToSlash(filepath.Clean(ed)) </span>{
+                        <span class="cov8" title="1">continue</span> // inside the project dir: the project rewrite covers it
+                }
+                <span class="cov8" title="1">rel, err := filepath.Rel(gomodDir, filepath.Join(startDir, ed))
+                if err != nil || strings.HasPrefix(filepath.ToSlash(rel), "../") </span>{
+                        <span class="cov0" title="0">continue</span> // outside the module: not ours to rewrite
+                }
+                <span class="cov8" title="1">rws = append(rws, importRewrite{Old: path.Join(origBase, filepath.ToSlash(rel)), New: path.Join(projPath, jd)})</span>
+        }
+        <span class="cov8" title="1">slices.SortStableFunc(rws, func(a, b importRewrite) int </span>{ <span class="cov8" title="1">return len(b.Old) - len(a.Old) }</span>)
+        <span class="cov8" title="1">return rws</span>
+}
+
+// isPathChar returns whether c can be part of an import path element,
+// so a rewrite must not start or end next to it: .../sims/conflict is
+// not in .../sims/conflict_ff. "." ends a path, as in pkg.Type in typegen.
+func isPathChar(c byte) bool {
+        <span class="cov8" title="1">return c == '_' || c == '-' || c &gt;= '0' &amp;&amp; c &lt;= '9' || c &gt;= 'a' &amp;&amp; c &lt;= 'z' || c &gt;= 'A' &amp;&amp; c &lt;= 'Z'
+</span>}
+
+// rewriteImports applies the rewrites to src, only where the Old path
+// is a whole path (not part of a longer path element), each once.
+func rewriteImports(src string, rws []importRewrite) string {
+        <span class="cov8" title="1">var b strings.Builder
+        for i := 0; i &lt; len(src); </span>{
+                <span class="cov8" title="1">done := false
+                for _, rw := range rws </span>{
+                        <span class="cov8" title="1">if rw.Old == "" || !strings.HasPrefix(src[i:], rw.Old) </span>{
+                                <span class="cov8" title="1">continue</span>
+                        }
+                        <span class="cov8" title="1">end := i + len(rw.Old)
+                        if i &gt; 0 &amp;&amp; (isPathChar(src[i-1]) || src[i-1] == '/' || src[i-1] == '.') </span>{
+                                <span class="cov0" title="0">continue</span>
+                        }
+                        <span class="cov8" title="1">if end &lt; len(src) &amp;&amp; isPathChar(src[end]) </span>{
+                                <span class="cov8" title="1">continue</span>
+                        }
+                        <span class="cov8" title="1">b.WriteString(rw.New)
+                        i = end
+                        done = true
+                        break</span>
+                }
+                <span class="cov8" title="1">if !done </span>{
+                        <span class="cov8" title="1">b.WriteByte(src[i])
+                        i++
+</span>                }
+        }
+        <span class="cov8" title="1">return b.String()</span>
+}
+
+// rewriteImportsInFile applies [rewriteImports] to the given file.
+func rewriteImportsInFile(fname string, rws []importRewrite) error {
+        <span class="cov0" title="0">b, err := os.ReadFile(fname)
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov0" title="0">s := string(b)
+        r := rewriteImports(s, rws)
+        if r == s </span>{
+                <span class="cov0" title="0">return nil
+</span>        }
+        <span class="cov0" title="0">return os.WriteFile(fname, []byte(r), 0644)</span>
+}
+</pre>
+		
+		<pre class="file" id="file22" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -5506,7 +5953,7 @@ func (sr *Simmer) projectsTab() {
 }
 </pre>
 		
-		<pre class="file" id="file21" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file23" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line results.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -5762,7 +6209,7 @@ func (sr *Simmer) Reset() { //types:add
 }
 </pre>
 		
-		<pre class="file" id="file22" style="display: none">// Copyright (c) 2024, Cogent Core. All rights reserved.
+		<pre class="file" id="file24" style="display: none">// Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -6091,7 +6538,7 @@ func (sr *Simmer) runArgs(run string) string {
 }
 </pre>
 		
-		<pre class="file" id="file23" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file25" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line slurm.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -6351,7 +6798,7 @@ func (sr *Simmer) CancelJobsSlurm(jobs []string) {
 }
 </pre>
 		
-		<pre class="file" id="file24" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file26" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line submit.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -6411,9 +6858,8 @@ func (sr *Simmer) FindGoMod(dir string) string {
 // CopyFilesToJob copies files with given extensions (none for all),
 // from localSrc to localJob and remote hostJob (@1).
 // Ensures directories are made in the job locations.
-// If origProjPath and projPath are non-empty, and file is .go file, then the
-// origProjPath -&gt; projPath replacement.
-func (sr *Simmer) CopyFilesToJob(localSrc, localJob, hostJob, origProjPath, projPath string, exts ...string) {
+// The import path rewrites are applied to the .go files.
+func (sr *Simmer) CopyFilesToJob(localSrc, localJob, hostJob string, rws []importRewrite, exts ...string) {
         <span class="cov0" title="0">clearErrors()
         errors.Log(sr.connectServer())
         defer sr.restoreServerDir()()
@@ -6431,8 +6877,8 @@ func (sr *Simmer) CopyFilesToJob(localSrc, localJob, hostJob, origProjPath, proj
         for _, f := range efls </span>{
                 <span class="cov0" title="0">sfn := filepath.Join(localSrc, f)
                 goalrun.Run("/bin/cp", sfn, f)
-                if projPath != "" &amp;&amp; strings.HasSuffix(f, ".go") </span>{
-                        <span class="cov0" title="0">goalib.ReplaceInFile(f, origProjPath, projPath)
+                if len(rws) &gt; 0 &amp;&amp; strings.HasSuffix(f, ".go") </span>{
+                        <span class="cov0" title="0">errors.Log(rewriteImportsInFile(f, rws))
 </span>                }
                 <span class="cov0" title="0">if sr.Project.Server.Server == Slurm </span>{
                         <span class="cov0" title="0">goalrun.Run("scp", f, "@1:"+f)
@@ -6462,8 +6908,12 @@ func (sr *Simmer) NewJob(jp SubmitParams) {
         <span class="cov0" title="0">gomodDir := sr.FindGoMod(sr.StartDir)
         subDir := strings.TrimPrefix(sr.StartDir, gomodDir)
         projPath := path.Join("emer", subDir)
-        origProjPath := path.Join(sr.Project.Package, subDir)
-</span>        // fmt.Println("gmd:", gomodDir, "sd:", subDir, "pp:", projPath, "opp:", origProjPath)
+        origBase := sr.Project.Package
+        if origBase == "" </span>{
+                <span class="cov0" title="0">origBase = modulePath(gomodDir)
+</span>        }
+        <span class="cov0" title="0">rws := importRewrites(origBase, gomodDir, sr.StartDir, projPath, sr.Project.CodeDirs)
+</span>        // fmt.Println("gmd:", gomodDir, "sd:", subDir, "pp:", projPath, "rws:", rws)
 
         // fmt.Println(jpath)
         <span class="cov0" title="0">os.MkdirAll(jpath, 0750)
@@ -6484,9 +6934,9 @@ func (sr *Simmer) NewJob(jp SubmitParams) {
         <span class="cov0" title="0">for _, ed := range cdirs </span>{
                 <span class="cov0" title="0">goalrun.Run("@0")
                 loce := filepath.Join(sr.StartDir, ed)
-                jpathe := filepath.Join(jpath, ed)
-                spathe := filepath.Join(spath, ed)
-                sr.CopyFilesToJob(loce, jpathe, spathe, origProjPath, projPath, ".go", ".json", ".tsv")
+                jpathe := filepath.Join(jpath, jobCodeDir(ed)) // ../ dirs go inside the job
+                spathe := filepath.Join(spath, jobCodeDir(ed))
+                sr.CopyFilesToJob(loce, jpathe, spathe, rws, ".go", ".json", ".tsv")
 </span>        }
         // copy local files:
         <span class="cov0" title="0">if isSlurm </span>{
@@ -6501,7 +6951,7 @@ func (sr *Simmer) NewJob(jp SubmitParams) {
         for _, f := range fls </span>{
                 <span class="cov0" title="0">sfn := filepath.Join(sr.StartDir, f)
                 goalrun.Run("/bin/cp", sfn, f)
-                goalib.ReplaceInFile(f, origProjPath, projPath)
+                errors.Log(rewriteImportsInFile(f, rws))
                 if isSlurm </span>{
                         <span class="cov0" title="0">goalrun.Run("scp", f, "@1:"+f)
 </span>                }
@@ -6517,7 +6967,7 @@ func (sr *Simmer) NewJob(jp SubmitParams) {
                 <span class="cov0" title="0">jpathe := filepath.Join(jpath, ed)
                 spathe := filepath.Join(spath, ed)
                 loce := filepath.Join(sr.StartDir, ed)
-                sr.CopyFilesToJob(loce, jpathe, spathe, "", "")
+                sr.CopyFilesToJob(loce, jpathe, spathe, nil)
 </span>        }
         <span class="cov0" title="0">if isSlurm </span>{
                 <span class="cov0" title="0">goalrun.Run("@1")
@@ -6648,36 +7098,39 @@ func (sr *Simmer) NewSearch(jp SubmitParams) {
 }
 
 // parseSearchN parses the output of a sim run with -search-n: the first
-// line that is an integer is the number of search jobs, and the lines
-// after it, if any, are the labels of the jobs (as the jobs save them
-// in job.label). Other output (e.g., from configuring the sim) before
-// the number is skipped.
+// line that is an integer is the number of search jobs, and the next
+// that many non-empty lines, if there are that many, are the labels of
+// the jobs (as the jobs save them in job.label). Other output before
+// the number (e.g., from configuring the sim) and after the labels
+// (e.g., "&lt;sim&gt; func1 succeeded" from cli.Run) is skipped.
 func parseSearchN(out string) (int, []string, error) {
-        <span class="cov0" title="0">sl := goalib.SplitLines(out)
+        <span class="cov8" title="1">sl := goalib.SplitLines(out)
         for i, ln := range sl </span>{
-                <span class="cov0" title="0">ns, err := strconv.Atoi(strings.TrimSpace(ln))
+                <span class="cov8" title="1">ns, err := strconv.Atoi(strings.TrimSpace(ln))
                 if err != nil </span>{
-                        <span class="cov0" title="0">continue</span>
+                        <span class="cov8" title="1">continue</span>
                 }
-                <span class="cov0" title="0">if ns &lt;= 0 </span>{
-                        <span class="cov0" title="0">return 0, nil, fmt.Errorf("number of search params &lt;= 0: %d", ns)
+                <span class="cov8" title="1">if ns &lt;= 0 </span>{
+                        <span class="cov8" title="1">return 0, nil, fmt.Errorf("number of search params &lt;= 0: %d", ns)
 </span>                }
-                <span class="cov0" title="0">var labels []string
+                <span class="cov8" title="1">var labels []string
                 for _, l := range sl[i+1:] </span>{
-                        <span class="cov0" title="0">if l = strings.TrimSpace(l); l != "" </span>{
-                                <span class="cov0" title="0">labels = append(labels, l)
+                        <span class="cov8" title="1">if l = strings.TrimSpace(l); l != "" </span>{
+                                <span class="cov8" title="1">labels = append(labels, l)
 </span>                        }
                 }
-                <span class="cov0" title="0">if len(labels) != ns </span>{
-                        <span class="cov0" title="0">labels = nil
+                <span class="cov8" title="1">if len(labels) &lt; ns </span>{
+                        <span class="cov8" title="1">labels = nil
+</span>                } else {
+                        <span class="cov8" title="1">labels = labels[:ns]
 </span>                }
-                <span class="cov0" title="0">return ns, labels, nil</span>
+                <span class="cov8" title="1">return ns, labels, nil</span>
         }
-        <span class="cov0" title="0">return 0, nil, fmt.Errorf("search: no number of search params in the -search-n output: %q", out)</span>
+        <span class="cov8" title="1">return 0, nil, fmt.Errorf("search: no number of search params in the -search-n output: %q", out)</span>
 }
 </pre>
 		
-		<pre class="file" id="file25" style="display: none">// Code generated by "core generate -add-types -add-funcs"; DO NOT EDIT.
+		<pre class="file" id="file27" style="display: none">// Code generated by "core generate -add-types -add-funcs"; DO NOT EDIT.
 
 package main
 
