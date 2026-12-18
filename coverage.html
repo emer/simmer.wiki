@@ -87,29 +87,31 @@
 				
 				<option value="file15">github.com/emer/simmer/baremetal/tar.go (27.2%)</option>
 				
-				<option value="file16">github.com/emer/simmer/config.go (75.7%)</option>
+				<option value="file16">github.com/emer/simmer/config.go (76.9%)</option>
 				
 				<option value="file17">github.com/emer/simmer/enumgen.go (44.4%)</option>
 				
-				<option value="file18">github.com/emer/simmer/jobs.go (16.7%)</option>
+				<option value="file18">github.com/emer/simmer/jobs.go (17.0%)</option>
 				
-				<option value="file19">github.com/emer/simmer/kube.go (38.4%)</option>
+				<option value="file19">github.com/emer/simmer/kube.go (35.1%)</option>
 				
 				<option value="file20">github.com/emer/simmer/kubebatch.go (26.4%)</option>
 				
-				<option value="file21">github.com/emer/simmer/paths.go (77.6%)</option>
+				<option value="file21">github.com/emer/simmer/notebooks.go (84.4%)</option>
 				
-				<option value="file22">github.com/emer/simmer/project.go (73.7%)</option>
+				<option value="file22">github.com/emer/simmer/paths.go (77.6%)</option>
 				
-				<option value="file23">github.com/emer/simmer/results.go (37.0%)</option>
+				<option value="file23">github.com/emer/simmer/project.go (75.3%)</option>
 				
-				<option value="file24">github.com/emer/simmer/simmer.go (77.9%)</option>
+				<option value="file24">github.com/emer/simmer/results.go (37.0%)</option>
 				
-				<option value="file25">github.com/emer/simmer/slurm.go (4.1%)</option>
+				<option value="file25">github.com/emer/simmer/simmer.go (79.0%)</option>
 				
-				<option value="file26">github.com/emer/simmer/submit.go (8.5%)</option>
+				<option value="file26">github.com/emer/simmer/slurm.go (4.1%)</option>
 				
-				<option value="file27">github.com/emer/simmer/typegen.go (5.9%)</option>
+				<option value="file27">github.com/emer/simmer/submit.go (8.5%)</option>
+				
+				<option value="file28">github.com/emer/simmer/typegen.go (5.9%)</option>
 				
 				</select>
 			</div>
@@ -3479,7 +3481,7 @@ type FilterResults struct {
 }
 
 func (fp *FilterResults) Defaults() {
-        <span class="cov8" title="1">fp.FileContains = "_epc"
+        <span class="cov8" title="1">fp.FileContains = "_epoch"
         fp.Ext = ".tsv"
         fp.Fetch = true
 </span>}
@@ -3539,13 +3541,14 @@ type JobParams struct {
 }
 
 func (jp *JobParams) Defaults() {
-        <span class="cov8" title="1">jp.NRuns = 10
-        jp.Hours = 1
+        <span class="cov8" title="1">jp.NRuns = 1
+        jp.Hours = 24
         jp.Memory = 1
         jp.Tasks = 1
         jp.CPUsPerTask = 8
         jp.TasksPerNode = 1
         jp.GPUs = 1
+        jp.SubCmd = true
 </span>}
 
 // Project holds all of the user-settable parameters of a simulation
@@ -3584,6 +3587,7 @@ type Project struct {
         ExcludeNodes string
 
         // ExtraFiles has extra files to upload with job submit, from same dir.
+        // Typically include config_job.toml
         ExtraFiles []string
 
         // ExtraDirs has subdirs with other files to upload with job submit
@@ -3618,7 +3622,7 @@ type Project struct {
 
         // TimeFormat is the format for timestamps,
         // defaults to "2006-01-02 15:04:05 MST"
-        TimeFormat string `default:"2006-01-02 15:04:05 MST"`
+        TimeFormat string
 
         // Filter has parameters for filtering results.
         Filter FilterResults
@@ -3658,12 +3662,13 @@ func (cf *Project) Defaults() {
         cf.User = os.Getenv("USER")
         _, pj := filepath.Split(cf.StartDir)
         cf.Name = pj
-        cf.Job.Defaults()
         cf.Server.Defaults()
+        cf.Job.Defaults()
+        cf.GroupColumns = []string{"Epoch"}
         cf.FetchFiles = "*.tsv job.label"
+        cf.ExtraFiles = []string{"config_job.toml"}
         cf.Filter.Defaults()
         cf.TimeFormat = "2006-01-02 15:04:05 MST"
-        cf.GroupColumns = []string{"Epoch"}
 </span>}
 
 func (cf *Project) Update() {
@@ -3862,7 +3867,7 @@ func (sr *Simmer) UpdateSimsAsync() {
 </span>}
 
 func (sr *Simmer) JobPath(jid string) string {
-        <span class="cov0" title="0">return filepath.Join(sr.DataRoot, "jobs", jid)
+        <span class="cov8" title="1">return filepath.Join(sr.DataRoot, "jobs", jid)
 </span>}
 
 func (sr *Simmer) ServerJobPath(jid string) string {
@@ -4686,6 +4691,68 @@ func (sr *Simmer) kubeShell(args ...string) {
         goalrun.Run("kubectl", "-n", ns, "exec", "-it", pod, "--", "sh", "-c", sh)</span>
 }
 
+// kubeCopy is the kubecp command of the terminal: it copies files between
+// this computer and the shared volume, through the helper pod, as scp
+// does: the remote paths start with ":", relative to the jobs directory of
+// the project (where kubesh starts), and the last arg is the destination,
+// which can be a directory. For example, kubecp x.wts.gz : uploads
+// x.wts.gz to the jobs directory, and kubecp :ore00041/job.0.out .
+// downloads that file. It copies files only, not directories.
+func (sr *Simmer) kubeCopy(args ...string) {
+        <span class="cov0" title="0">if st := sr.Project.Server.Server; st != Kube &amp;&amp; st != Astera </span>{
+                <span class="cov0" title="0">fmt.Println("kubecp: the server of the project is not Kube or Astera")
+                return
+</span>        }
+        <span class="cov0" title="0">if len(args) &lt; 2 </span>{
+                <span class="cov0" title="0">fmt.Println("usage: kubecp &lt;file&gt;... :&lt;dest&gt; (upload), or kubecp :&lt;file&gt;... &lt;dest&gt; (download); remote paths are relative to the jobs directory")
+                return
+</span>        }
+        <span class="cov0" title="0">jobs := path.Dir(sr.KubeJobPath("_"))
+        remote := func(p string) (string, bool) </span>{
+                <span class="cov0" title="0">if !strings.HasPrefix(p, ":") </span>{
+                        <span class="cov0" title="0">return p, false
+</span>                }
+                <span class="cov0" title="0">p = p[1:]
+                if !path.IsAbs(p) </span>{
+                        <span class="cov0" title="0">p = path.Join(jobs, p)
+</span>                }
+                <span class="cov0" title="0">return p, true</span>
+        }
+        <span class="cov0" title="0">dst, dstRemote := remote(args[len(args)-1])
+        sr.kubeStart()
+        for _, a := range args[:len(args)-1] </span>{
+                <span class="cov0" title="0">clearErrors()
+                src, srcRemote := remote(a)
+                if srcRemote == dstRemote </span>{
+                        <span class="cov0" title="0">fmt.Println("kubecp:", a, "-&gt;", args[len(args)-1], ": one of the source and destination must be remote (start with :) and the other local")
+                        return
+</span>                }
+                <span class="cov0" title="0">var err error
+                if dstRemote </span>{
+                        <span class="cov0" title="0">if st, serr := os.Stat(src); serr != nil || st.IsDir() </span>{
+                                <span class="cov0" title="0">fmt.Println("kubecp:", src, "is not a file")
+                                continue</span>
+                        }
+                        <span class="cov0" title="0">b := shq(path.Base(filepath.ToSlash(src)))
+                        script := "d=" + shq(dst) + "; [ -d \"$d\" ] &amp;&amp; d=\"$d\"/" + b + "; mkdir -p \"$(dirname \"$d\")\" &amp;&amp; cat &gt; \"$d\" &amp;&amp; echo \"$d\""
+                        err = sr.kubeExecFrom(script, src)</span>
+                } else {
+                        <span class="cov0" title="0">d := dst
+                        if st, serr := os.Stat(d); serr == nil &amp;&amp; st.IsDir() </span>{
+                                <span class="cov0" title="0">d = filepath.Join(d, path.Base(src))
+</span>                        }
+                        <span class="cov0" title="0">if err = sr.kubeExecTo("cat "+shq(src), d); err != nil </span>{
+                                <span class="cov0" title="0">os.Remove(d)
+</span>                        } else {
+                                <span class="cov0" title="0">fmt.Println(d)
+</span>                        }
+                }
+                <span class="cov0" title="0">if err != nil </span>{
+                        <span class="cov0" title="0">fmt.Println("kubecp:", a, err)
+</span>                }
+        }
+}
+
 // shq quotes s for sh.
 func shq(s string) string {
         <span class="cov8" title="1">return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -4723,6 +4790,9 @@ func (sr *Simmer) WriteKubeScript(w io.Writer, jid, args string) {
         fmt.Fprintf(w, "WS=%s\n", shq(sr.kubeSourceDir(jid)))
         fmt.Fprintf(w, "RUN=${JOB_COMPLETION_INDEX:-${ACTL_WORKER_RANK:-0}}\n")
         fmt.Fprintf(w, "NRUNS=%d\n", nruns)
+</span>        // for the SetupScript etc, e.g., to link to data on the shared volume:
+        // ln -s ${SIMMER_SHARED:-$HOME}/images/x images
+        <span class="cov8" title="1">fmt.Fprintf(w, "export SIMMER_SHARED=%s\n", shq(sr.kubeMount()))
         fmt.Fprintf(w, "export GOCACHE=%s GOMODCACHE=%s\n", shq(gohome+"/cache"), shq(gohome+"/mod"))
         fmt.Fprintf(w, "export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp} # for glfw, which the sims link\n")
 </span>        // gomlx XLA downloads its PJRT plugins and the CUDA libraries (~2.5 GB)
@@ -5375,6 +5445,150 @@ func (sr *Simmer) kubeFetchJobs(jids []string, force bool) error {
 package main
 
 import (
+        "errors"
+        "fmt"
+        "io"
+        "os"
+        "path/filepath"
+        "reflect"
+        "strings"
+
+        "cogentcore.org/core/base/fsx"
+        "cogentcore.org/core/mvmcore"
+        "cogentcore.org/lab/goal/interpreter"
+        "cogentcore.org/lab/mvmlab"
+        "cogentcore.org/lab/table"
+        "cogentcore.org/lab/tensor"
+        "cogentcore.org/lab/tensorfs"
+)
+
+// Notebooks (cogentcore.org/lab/notebook), and the goal shell of simmer,
+// can use the functions of simmer in the simmer package, without an
+// import (see [Simmer.simmerValues]), to analyze the results of the jobs
+// of the project, e.g., in a notebook in the results directory of the
+// simulation:
+//
+//        simmer.OpenJob("ore00042", "train_run")
+//        # in67 := get("ore00042/train_run/Test_In67")
+
+// simmerValues returns the symbols of the simmer package for the goal
+// interpreters of simmer and its notebooks, which are the methods of this
+// Simmer (as goalrun is for the goal object), with its project.
+func (sr *Simmer) simmerValues() map[string]map[string]reflect.Value {
+        <span class="cov8" title="1">return map[string]map[string]reflect.Value{
+                "github.com/emer/simmer/simmer": {
+                        "OpenJob":    reflect.ValueOf(sr.OpenJob),
+                        "OpenJobDir": reflect.ValueOf(OpenJobDir),
+                        "JobPath":    reflect.ValueOf(sr.JobPath),
+                        "ProjectDir": reflect.ValueOf(sr.ProjectDir),
+                },
+</span>        }
+}
+
+// newNotebookInterpreter returns a new Goal interpreter for a notebook,
+// writing its output to out, which is that of mvmlab with the simmer
+// package (see [Simmer.simmerValues]). It is registered in
+// [mvmcore.Interpreters].
+func (sr *Simmer) newNotebookInterpreter(out io.Writer) (mvmcore.Interpreter, error) {
+        <span class="cov8" title="1">in := &amp;mvmlab.Interpreter{Interpreter: interpreter.NewInterpreter(interpreter.Options{Stdout: out})}
+        mvmlab.UseGUI(in.Interpreter, sr.simmerValues(), map[string]map[string]reflect.Value{mvmcore.DotPackage: mvmcore.DotValues()})
+        in.Config()
+        if _, err := in.Interp.Eval("goal", fmt.Sprintf("import . %q\n", mvmcore.DotPackage)); err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        <span class="cov8" title="1">return in, nil</span>
+}
+
+// ProjectDir returns the directory of the simulation of the open project,
+// e.g., to save the plots of a notebook in its results directory.
+func (sr *Simmer) ProjectDir() string {
+        <span class="cov8" title="1">return sr.StartDir
+</span>}
+
+// OpenJob opens the result files (.tsv) of the job of the project with the
+// given id into a directory of tensorfs named by the id, in the current
+// directory (tensorfs.CurDir), as [OpenJobDir] does, fetching its results
+// from the server first if it has none. For example, in a notebook,
+// simmer.OpenJob("ore00042", "train_run") opens the job's *_train_run.tsv
+// file into ore00042/train_run, whose columns can then be used in Goal
+// math, as in # mean(get("ore00042/train_run/Test_In67")).
+func (sr *Simmer) OpenJob(jobID string, files ...string) (*tensorfs.Node, error) {
+        <span class="cov8" title="1">if !sr.isOpen() </span>{
+                <span class="cov0" title="0">return nil, fmt.Errorf("job %s: no simmer project is open", jobID)
+</span>        }
+        <span class="cov8" title="1">jpath := sr.JobPath(jobID)
+        if !isDir(jpath) </span>{
+                <span class="cov8" title="1">return nil, fmt.Errorf("job %s is not in the project %s", jobID, sr.StartDir)
+</span>        }
+        <span class="cov8" title="1">if len(fsx.Filenames(jpath, ".tsv")) == 0 </span>{
+                <span class="cov0" title="0">sr.FetchJob(jobID, false)
+</span>        }
+        <span class="cov8" title="1">return OpenJobDir(jpath, files...)</span>
+}
+
+// OpenJobDir opens the result files (.tsv) of the job in the given
+// directory, which can be in any project, into a directory of tensorfs
+// named by the last element of its path (the job id), in the current
+// directory (tensorfs.CurDir), replacing its contents. The files are those
+// whose names contain one of the given strings, each into a subdirectory
+// named by that string (e.g., "train_run" for Sim_Base_000_train_run.tsv),
+// which must match exactly one file, or all the .tsv files if none are
+// given, each named by its file name without the extension. Each file
+// directory has the columns of the file as values (see
+// [tensorfs.DirFromTable]). The label of the job (its job.label file, if
+// any) is the string value JobLabel of the job directory.
+func OpenJobDir(path string, files ...string) (*tensorfs.Node, error) {
+        <span class="cov8" title="1">tsvs := fsx.Filenames(path, ".tsv")
+        if len(tsvs) == 0 </span>{
+                <span class="cov0" title="0">return nil, fmt.Errorf("no .tsv result files in %s", path)
+</span>        }
+        <span class="cov8" title="1">type jobFile struct{ name, file string }
+        var jfs []jobFile
+        if len(files) == 0 </span>{
+                <span class="cov8" title="1">for _, f := range tsvs </span>{
+                        <span class="cov8" title="1">jfs = append(jfs, jobFile{strings.TrimSuffix(f, ".tsv"), f})
+</span>                }
+        } else {
+                <span class="cov8" title="1">for _, s := range files </span>{
+                        <span class="cov8" title="1">var match []string
+                        for _, f := range tsvs </span>{
+                                <span class="cov8" title="1">if strings.Contains(f, s) </span>{
+                                        <span class="cov8" title="1">match = append(match, f)
+</span>                                }
+                        }
+                        <span class="cov8" title="1">if len(match) != 1 </span>{
+                                <span class="cov8" title="1">return nil, fmt.Errorf("%d result files in %s contain %q, instead of one: %v", len(match), path, s, match)
+</span>                        }
+                        <span class="cov8" title="1">jfs = append(jfs, jobFile{s, match[0]})</span>
+                }
+        }
+        <span class="cov8" title="1">jd := tensorfs.CurDir.Dir(filepath.Base(path))
+        if err := jd.DeleteAll(); err != nil </span>{
+                <span class="cov0" title="0">return nil, err
+</span>        }
+        <span class="cov8" title="1">var errs []error
+        for _, jf := range jfs </span>{
+                <span class="cov8" title="1">dt := table.New()
+                if err := dt.OpenCSV(fsx.Filename(filepath.Join(path, jf.file)), tensor.Tab); err != nil </span>{
+                        <span class="cov0" title="0">errs = append(errs, err)
+                        continue</span>
+                }
+                <span class="cov8" title="1">tensorfs.DirFromTable(jd.Dir(jf.name), dt)</span>
+        }
+        <span class="cov8" title="1">if b, err := os.ReadFile(filepath.Join(path, "job.label")); err == nil </span>{
+                <span class="cov8" title="1">jd.StringValue("JobLabel", 1).SetString1D(strings.TrimSpace(string(b)), 0)
+</span>        }
+        <span class="cov8" title="1">return jd, errors.Join(errs...)</span>
+}
+</pre>
+		
+		<pre class="file" id="file22" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
         "os"
         "path"
         "path/filepath"
@@ -5489,7 +5703,7 @@ func rewriteImportsInFile(fname string, rws []importRewrite) error {
 }
 </pre>
 		
-		<pre class="file" id="file22" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+		<pre class="file" id="file23" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -5516,7 +5730,6 @@ import (
         "cogentcore.org/core/events"
         "cogentcore.org/core/icons"
         "cogentcore.org/core/styles"
-        "cogentcore.org/lab/goal/interpreter"
         "cogentcore.org/lab/lab"
         "cogentcore.org/lab/table"
 )
@@ -5560,16 +5773,16 @@ func projectFile(path string) string {
                 <span class="cov8" title="1">path = filepath.Dir(path)
 </span>        }
         <span class="cov8" title="1">for dir := path; ; </span>{
-                <span class="cov8" title="1">if isFile(filepath.Join(dir, ProjectFilename)) || isDir(filepath.Join(dir, "simdata")) </span>{
+                <span class="cov8" title="1">if isProjectDir(dir) </span>{
                         <span class="cov8" title="1">return filepath.Join(dir, ProjectFilename)
 </span>                }
                 <span class="cov8" title="1">parent := filepath.Dir(dir)
                 if parent == dir </span>{
-                        <span class="cov0" title="0">break</span>
+                        <span class="cov8" title="1">break</span>
                 }
                 <span class="cov8" title="1">dir = parent</span>
         }
-        <span class="cov0" title="0">return filepath.Join(path, ProjectFilename)</span>
+        <span class="cov8" title="1">return filepath.Join(path, ProjectFilename)</span>
 }
 
 // gitVersion returns the version of the git repository of the given
@@ -5583,6 +5796,35 @@ func gitVersion(dir string) string {
                 <span class="cov8" title="1">return ""
 </span>        }
         <span class="cov0" title="0">return strings.TrimSpace(string(out))</span>
+}
+
+// isProjectDir returns whether the given directory is that of a project:
+// it has a simmer.json file, or a simdata directory. The home directory is
+// never a project: its simdata is the common collection of the simdata of
+// the projects (see [Simmer.NewProject]), and it is where apps start when
+// not started from a terminal.
+func isProjectDir(dir string) bool {
+        <span class="cov8" title="1">if isHomeDir(dir) </span>{
+                <span class="cov8" title="1">return false
+</span>        }
+        <span class="cov8" title="1">return isFile(filepath.Join(dir, ProjectFilename)) || isDir(filepath.Join(dir, "simdata"))</span>
+}
+
+// isHomeDir returns whether the given directory is the home directory.
+func isHomeDir(dir string) bool {
+        <span class="cov8" title="1">home, err := os.UserHomeDir()
+        return err == nil &amp;&amp; sameDir(dir, home)
+</span>}
+
+// sameDir returns whether the given directories are the same, after
+// evaluating symbolic links.
+func sameDir(a, b string) bool {
+        <span class="cov8" title="1">ea, err1 := filepath.EvalSymlinks(a)
+        eb, err2 := filepath.EvalSymlinks(b)
+        if err1 != nil || err2 != nil </span>{
+                <span class="cov0" title="0">return filepath.Clean(a) == filepath.Clean(b)
+</span>        }
+        <span class="cov8" title="1">return ea == eb</span>
 }
 
 // isDir returns whether the given path is a directory, without logging
@@ -5659,8 +5901,11 @@ func openInNewApp(fn string) error {
 // defaults.goal script (see [Simmer.migrateProject]).
 func (sr *Simmer) openProject(fn string) error {
         <span class="cov8" title="1">dir := filepath.Dir(fn)
-        hasFile := isFile(fn)
-        if !hasFile &amp;&amp; !isDir(filepath.Join(dir, "simdata")) </span>{
+        if isHomeDir(dir) </span>{
+                <span class="cov8" title="1">return fmt.Errorf("the home directory %s is not a simmer project: its simdata is that of all of the projects", dir)
+</span>        }
+        <span class="cov8" title="1">hasFile := isFile(fn)
+        if !hasFile &amp;&amp; !isProjectDir(dir) </span>{
                 <span class="cov0" title="0">return fmt.Errorf("%s is not a simmer project: it has no %s file, or simdata directory (see New project)", dir, ProjectFilename)
 </span>        }
         <span class="cov8" title="1">sr.StartDir = dir
@@ -5668,7 +5913,6 @@ func (sr *Simmer) openProject(fn string) error {
         goalrun.Run("@0")
         goalrun.Run("cd", dir)
         sr.SetDataRoot(filepath.Join(dir, "simdata"))
-        sr.SetScriptsDir(filepath.Join(sr.DataRoot, "labscripts"))
 </span>
         <span class="cov8" title="1">pr := &amp;sr.Project
         *pr = Project{StartDir: dir, DataRoot: sr.DataRoot}
@@ -5687,7 +5931,6 @@ func (sr *Simmer) openProject(fn string) error {
 </span>        }
 
         <span class="cov8" title="1">sr.JobsTable = table.New()
-        sr.UpdateScripts() // automatically runs lowercase init scripts
         if err := sr.connectServer(); err != nil </span>{
                 <span class="cov8" title="1">core.ErrorSnackbar(sr, err)
 </span>        }
@@ -5761,9 +6004,8 @@ func (sr *Simmer) EditProject() { //types:add
 
 // NewProject makes a new simulation project for the simulation in the
 // given directory, named as the directory, and opens it: it makes the
-// ~/simdata/&lt;name&gt;/&lt;user&gt; directory for its data, with a labscripts
-// directory for its scripts, and a simdata symbolic link to it in the
-// simulation directory, with a simmer.json file for its settings.
+// ~/simdata/&lt;name&gt;/&lt;user&gt; directory for its data, and a simdata symbolic
+// link to it in the simulation directory, with a simmer.json file for its settings.
 // The parts that exist already are kept.
 func (sr *Simmer) NewProject(dir core.Filename) { //types:add
         <span class="cov0" title="0">if err := sr.newProject(string(dir)); err != nil </span>{
@@ -5789,7 +6031,7 @@ func (sr *Simmer) newProject(dir string) error {
 </span>        }
         <span class="cov8" title="1">name := filepath.Base(dir)
         data := filepath.Join(home, "simdata", name, usr.Username)
-        if err := os.MkdirAll(filepath.Join(data, "labscripts"), 0755); err != nil </span>{
+        if err := os.MkdirAll(data, 0755); err != nil </span>{
                 <span class="cov0" title="0">return err
 </span>        }
         <span class="cov8" title="1">link := filepath.Join(dir, "simdata")
@@ -5820,7 +6062,7 @@ func (sr *Simmer) newProject(dir string) error {
 // [ServerParams.SSH]. The script is renamed to defaults.goal.old, so that
 // it is not run again.
 func (sr *Simmer) migrateProject() {
-        <span class="cov8" title="1">fn := filepath.Join(sr.ScriptsDir, "defaults.goal")
+        <span class="cov8" title="1">fn := filepath.Join(sr.DataRoot, "labscripts", "defaults.goal")
         b, err := os.ReadFile(fn)
         if err != nil </span>{
                 <span class="cov0" title="0">return
@@ -5842,7 +6084,7 @@ func (sr *Simmer) migrateProject() {
         <span class="cov8" title="1">sc := strings.Join(code, "\n")
         sc = strings.ReplaceAll(sc, "lab.LabBrowser.Config", "lab.LabBrowser.Project")
         sc = regexp.MustCompile(`\bcf\.Project\b`).ReplaceAllString(sc, "cf.Name")
-        in := sr.Interpreter.(*interpreter.Interpreter)
+        in := sr.Interpreter
         clearErrors() // of the commands before, which would stop it
         if _, _, err := in.Eval(sc); err != nil </span>{
                 <span class="cov0" title="0">slog.Error("Simmer: could not move the settings of defaults.goal to "+ProjectFilename, "Error", err)
@@ -5955,7 +6197,7 @@ func (sr *Simmer) projectsTab() {
 }
 </pre>
 		
-		<pre class="file" id="file23" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file24" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line results.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -6211,7 +6453,7 @@ func (sr *Simmer) Reset() { //types:add
 }
 </pre>
 		
-		<pre class="file" id="file24" style="display: none">// Copyright (c) 2024, Cogent Core. All rights reserved.
+		<pre class="file" id="file25" style="display: none">// Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -6234,15 +6476,15 @@ import (
         "cogentcore.org/core/core"
         "cogentcore.org/core/events"
         "cogentcore.org/core/icons"
+        "cogentcore.org/core/mvmcore"
         "cogentcore.org/core/styles"
         "cogentcore.org/core/tree"
         "cogentcore.org/lab/goal"
         "cogentcore.org/lab/goal/interpreter"
         "cogentcore.org/lab/lab"
-        "cogentcore.org/lab/lab/labscripts"
-        _ "cogentcore.org/lab/lab/labscripts"
         "cogentcore.org/lab/mvmlab"
         "cogentcore.org/lab/mvmlab/labsymbols"
+        "cogentcore.org/lab/notebook"
         "cogentcore.org/lab/table"
         "cogentcore.org/lab/tensorcore"
         "github.com/emer/simmer/baremetal"
@@ -6286,6 +6528,10 @@ End, string
 type Simmer struct {
         core.Frame
         lab.Browser
+
+        // Interpreter is the goal interpreter of simmer, which runs its goal
+        // shell in the terminal, and the commands of its jobs.
+        Interpreter *interpreter.Interpreter `set:"-" display:"-"`
 
         // Project has the settings of the open simulation project,
         // which are saved in its simmer.json file.
@@ -6336,7 +6582,7 @@ func Interactive(c *interpreter.Config, in *interpreter.Interpreter) error {
         path := startProject
         if path == "" </span>{
                 <span class="cov0" title="0">wd, _ := os.Getwd()
-                if isFile(filepath.Join(wd, ProjectFilename)) || isDir(filepath.Join(wd, "simdata")) </span>{
+                if isProjectDir(wd) </span>{
                         <span class="cov0" title="0">path = wd
 </span>                }
         }
@@ -6377,19 +6623,25 @@ func NewSimmerWindow(in *interpreter.Interpreter) (*core.Body, *Simmer) {
 // all the different simulations being run (see [Simmer.NewProject]).
 func (sr *Simmer) InitSimmer() {
         <span class="cov8" title="1">openRecentProjects()
-        labscripts.InitInterpreter(&amp;sr.Browser)
-        in, _ := labscripts.Interpreter(&amp;sr.Browser)
+        if sr.Interpreter == nil </span>{
+                <span class="cov0" title="0">sr.Interpreter = interpreter.NewInterpreter(interpreter.Options{})
+</span>        }
+        <span class="cov8" title="1">in := sr.Interpreter
 </span>        // our Simmer is available as lab.LabBrowser
         <span class="cov8" title="1">labsymbols.Load()
         labValues := maps.Clone(labsymbols.Values["cogentcore.org/lab/lab"])
         labValues["LabBrowser"] = reflect.ValueOf(&amp;sr)
-        mvmlab.UseGUI(in, map[string]map[string]reflect.Value{"cogentcore.org/lab/lab": labValues})
+        mvmlab.UseGUI(in, map[string]map[string]reflect.Value{"cogentcore.org/lab/lab": labValues}, sr.simmerValues())
+</span>        // the notebooks get the simmer functions too
+        <span class="cov8" title="1">mvmcore.Interpreters["Goal"] = sr.newNotebookInterpreter
         in.Config()
         lab.LabBrowser = &amp;sr.Browser
         lab.Lab = sr.Browser.Tabs
         goalrun = in.Goal
 </span>        // kubesh: a shell in the helper pod, on the shared volume of the jobs
         <span class="cov8" title="1">goalrun.AddCommand("kubesh", sr.kubeShell)
+</span>        // kubecp: copies files to and from the shared volume of the jobs
+        <span class="cov8" title="1">goalrun.AddCommand("kubecp", sr.kubeCopy)
         sr.JobsTable = table.New()
 </span>
         // used for the projects that are not slurm
@@ -6423,12 +6675,20 @@ func (sr *Simmer) Init() {
                         <span class="cov8" title="1">tree.AddChildAt(w, "filetree", func(w *lab.DataTree) </span>{
                                 <span class="cov8" title="1">sr.Files = w
 </span>                        })
+                        // the data in tensorfs, as of notebooks, below a separator
+                        <span class="cov8" title="1">tree.AddChildAt(w, "datasep", func(w *core.Separator) </span>{<span class="cov8" title="1"></span>})
+                        <span class="cov8" title="1">tree.AddChildAt(w, "datatree", func(w *lab.DataTree) </span>{
+                                <span class="cov8" title="1">sr.DataFiles = w
+</span>                        })
                 })
                 <span class="cov8" title="1">sr.AddTabsTerminal(w)</span>
         })
         <span class="cov8" title="1">sr.Updater(func() </span>{
                 <span class="cov8" title="1">if sr.Files != nil </span>{
                         <span class="cov8" title="1">sr.Files.Tabber = sr.Tabs
+</span>                }
+                <span class="cov8" title="1">if sr.DataFiles != nil </span>{
+                        <span class="cov8" title="1">sr.DataFiles.Tabber = sr.Tabs
 </span>                }
         })
 }
@@ -6491,6 +6751,7 @@ func (sr *Simmer) MakeToolbar(p *tree.Plan) {
         <span class="cov8" title="1">tree.Add(p, func(w *core.FuncButton) </span>{
                 <span class="cov8" title="1">w.SetFunc(sr.ParamSearch).SetIcon(icons.Search)
 </span>        })
+        <span class="cov8" title="1">tree.Add(p, func(w *core.Separator) </span>{<span class="cov8" title="1"></span>})
         <span class="cov8" title="1">tree.Add(p, func(w *core.FuncButton) </span>{
                 <span class="cov8" title="1">w.SetFunc(sr.Results).SetIcon(icons.Open)
 </span>        })
@@ -6500,6 +6761,7 @@ func (sr *Simmer) MakeToolbar(p *tree.Plan) {
         <span class="cov8" title="1">tree.Add(p, func(w *core.FuncButton) </span>{
                 <span class="cov8" title="1">w.SetFunc(sr.Diff).SetIcon(icons.Difference)
 </span>        })
+        <span class="cov8" title="1">tree.Add(p, func(w *core.Separator) </span>{<span class="cov8" title="1"></span>})
         <span class="cov8" title="1">tree.Add(p, func(w *core.FuncButton) </span>{
                 <span class="cov8" title="1">w.SetFunc(sr.Plot).SetIcon(icons.ShowChart)
 </span>        })
@@ -6509,6 +6771,8 @@ func (sr *Simmer) MakeToolbar(p *tree.Plan) {
                         <span class="cov8" title="1">w.Args[0].SetValue(slices.Clone(sr.Project.GroupColumns)) // prompt with the saved columns
 </span>                })
         })
+        <span class="cov8" title="1">notebook.MakeMenuButton(p, sr.Tabs)
+        tree.Add(p, func(w *core.Separator) </span>{<span class="cov8" title="1"></span>})
         <span class="cov8" title="1">tree.Add(p, func(w *core.FuncButton) </span>{
                 <span class="cov8" title="1">w.SetFunc(sr.Cancel).SetIcon(icons.Refresh)
 </span>        })
@@ -6527,7 +6791,7 @@ func (sr *Simmer) MakeToolbar(p *tree.Plan) {
         <span class="cov8" title="1">tree.Add(p, func(w *core.Button) </span>{
                 <span class="cov8" title="1">w.SetText("README").SetIcon(icons.FileMarkdown).
                         SetTooltip("open README help file").OnClick(func(e events.Event) </span>{
-                        <span class="cov0" title="0">core.TheApp.OpenURL("https://github.com/cogentcore/lab/blob/main/examples/simmer/README.md")
+                        <span class="cov0" title="0">core.TheApp.OpenURL("https://github.com/emer/simmer/blob/main/README.md")
 </span>                })
         })
 }
@@ -6545,7 +6809,7 @@ func (sr *Simmer) runArgs(run string) string {
 }
 </pre>
 		
-		<pre class="file" id="file25" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file26" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line slurm.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -6805,7 +7069,7 @@ func (sr *Simmer) CancelJobsSlurm(jobs []string) {
 }
 </pre>
 		
-		<pre class="file" id="file26" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file27" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line submit.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -7137,7 +7401,7 @@ func parseSearchN(out string) (int, []string, error) {
 }
 </pre>
 		
-		<pre class="file" id="file27" style="display: none">// Code generated by "core generate -add-types -add-funcs"; DO NOT EDIT.
+		<pre class="file" id="file28" style="display: none">// Code generated by "core generate -add-types -add-funcs"; DO NOT EDIT.
 
 package main
 
@@ -7162,11 +7426,13 @@ var _ = types.AddType(&amp;types.Type{Name: "main.SubmitParams", IDName: "submit
 
 var _ = types.AddType(&amp;types.Type{Name: "main.JobParams", IDName: "job-params", Doc: "JobParams are parameters for running the job", Fields: []types.Field{{Name: "NRuns", Doc: "NRuns is the number of parallel runs; can also set to 1\nand run multiple runs per job using args."}, {Name: "Hours", Doc: "Hours is the max number of hours: slurm will terminate if longer,\nso be generous 2d = 48, 3d = 72, 4d = 96, 5d = 120, 6d = 144, 7d = 168"}, {Name: "Memory", Doc: "Memory per CPU in gigabytes"}, {Name: "Tasks", Doc: "Tasks is the number of mpi \"tasks\" (procs in MPI terminology)."}, {Name: "CPUsPerTask", Doc: "CPUsPerTask is the number of cpu cores (threads) per task."}, {Name: "TasksPerNode", Doc: "TasksPerNode is how to allocate tasks within compute nodes\ncpus_per_task * tasks_per_node &lt;= total cores per node."}, {Name: "Qos", Doc: "Qos is the queue \"quality of service\" name."}, {Name: "SubCmd", Doc: "If true, the executable is in a subdirectory with the same name as [Project.Name],\nfilename main.go, to allow the primary directory to be imported into other apps.\nManages the copying and building of this sub-command."}, {Name: "BuildArgs", Doc: "BuildArgs are extra arts to pass during building, such as -tags mpi for mpi"}, {Name: "GPUs", Doc: "GPUs is the number of GPUs per run, for Kube jobs."}}})
 
-var _ = types.AddType(&amp;types.Type{Name: "main.Project", IDName: "project", Doc: "Project holds all of the user-settable parameters of a simulation\nproject, which are saved in the simmer.json file in its directory\n(see [ProjectFilename]).", Fields: []types.Field{{Name: "Name", Doc: "Name is the name of simulation project, lowercase\n(should be name of source dir)."}, {Name: "Package", Doc: "Package is the parent package: e.g., github.com/emer/axon/v2\nThis is used to update the go.mod, along with the Version."}, {Name: "Server", Doc: "Server has server parameters."}, {Name: "Version", Doc: "Version is the current git version string, from git describe --tags."}, {Name: "Job", Doc: "Job has the parameters for job resources etc."}, {Name: "GroupColumns", Doc: "GroupColumns are the column(s) to use for grouping result data, for PlotMean.\ne.g., Epoch for epoch-level results."}, {Name: "FetchFiles", Doc: "FetchFiles is a glob expression for files to fetch from server,\nfor Fetch command. Is *.tsv by default."}, {Name: "ExcludeNodes", Doc: "ExcludeNodes are nodes to exclude from job, based on what is slow."}, {Name: "ExtraFiles", Doc: "ExtraFiles has extra files to upload with job submit, from same dir."}, {Name: "ExtraDirs", Doc: "ExtraDirs has subdirs with other files to upload with job submit\n(non-code -- see CodeDirs)."}, {Name: "CodeDirs", Doc: "CodeDirs has subdirs with code to upload with job submit;\ngo.mod auto-updated to use."}, {Name: "ExtraGoGet", Doc: "ExtraGoGet is an extra package to do \"go get\" with, for launching the job."}, {Name: "JobScript", Doc: "JobScript is a job script to use for running the simulation,\ninstead of the basic default, if non-empty.\nThis is written to the job.sbatch file. If it contains a $JOB_ARGS string\nthen that is replaced with the args entered during submission.\nIf using slurm, this switches to a simple direct sbatch submission instead\nof the default parallel job submission. All standard slurm job parameters\nare automatically inserted at the start of the file, so this script should\njust be the actual job running actions after that point."}, {Name: "SetupScript", Doc: "SetupScript contains optional lines of bash script code to insert at\nthe start of the job submission script, which is then followed by\nthe default script. For example, if a symbolic link to a large shared\nresource is needed, make that link here."}, {Name: "TimeFormat", Doc: "TimeFormat is the format for timestamps,\ndefaults to \"2006-01-02 15:04:05 MST\""}, {Name: "Filter", Doc: "Filter has parameters for filtering results."}, {Name: "Submit", Doc: "Submit has parameters for submitting jobs; set from last job run."}, {Name: "JobsColumnWidths", Doc: "JobsColumnWidths are the widths of the columns of the jobs table\nthat are set by dragging the handles in its header, in Dp, by name."}, {Name: "ResultsColumnWidths", Doc: "ResultsColumnWidths are the widths of the columns of the results\ntable that are set by dragging the handles in its header, in Dp, by name."}, {Name: "DataRoot", Doc: "DataRoot is the path to the root of the data to browse."}, {Name: "StartDir", Doc: "StartDir is the starting directory, where the app was originally started."}, {Name: "User", Doc: "User id as in system login name (i.e., user@system)."}, {Name: "UserShort", Doc: "UserShort is the first 3 letters of User,\nfor naming jobs (auto-set from User)."}}})
+var _ = types.AddType(&amp;types.Type{Name: "main.Project", IDName: "project", Doc: "Project holds all of the user-settable parameters of a simulation\nproject, which are saved in the simmer.json file in its directory\n(see [ProjectFilename]).", Fields: []types.Field{{Name: "Name", Doc: "Name is the name of simulation project, lowercase\n(should be name of source dir)."}, {Name: "Package", Doc: "Package is the parent package: e.g., github.com/emer/axon/v2\nThis is used to update the go.mod, along with the Version.\nIf empty, the module path in go.mod is used for rewriting the\nproject's import paths in the job (and nothing is fetched)."}, {Name: "Server", Doc: "Server has server parameters."}, {Name: "Version", Doc: "Version is the current git version string, from git describe --tags."}, {Name: "Job", Doc: "Job has the parameters for job resources etc."}, {Name: "GroupColumns", Doc: "GroupColumns are the column(s) to use for grouping result data, for PlotMean.\ne.g., Epoch for epoch-level results."}, {Name: "FetchFiles", Doc: "FetchFiles is a glob expression for files to fetch from server,\nfor Fetch command. Is *.tsv by default."}, {Name: "ExcludeNodes", Doc: "ExcludeNodes are nodes to exclude from job, based on what is slow."}, {Name: "ExtraFiles", Doc: "ExtraFiles has extra files to upload with job submit, from same dir.\nTypically include config_job.toml"}, {Name: "ExtraDirs", Doc: "ExtraDirs has subdirs with other files to upload with job submit\n(non-code -- see CodeDirs)."}, {Name: "CodeDirs", Doc: "CodeDirs has subdirs with code to upload with job submit;\ngo.mod auto-updated to use. A dir outside the project dir in the\nsame module, e.g., ../conflict/cfenv for a package shared with a\nsibling sim, goes inside the job without its leading ../ elements\n(at conflict/cfenv), and its imports are rewritten to use that copy."}, {Name: "ExtraGoGet", Doc: "ExtraGoGet is an extra package to do \"go get\" with, for launching the job."}, {Name: "JobScript", Doc: "JobScript is a job script to use for running the simulation,\ninstead of the basic default, if non-empty.\nThis is written to the job.sbatch file. If it contains a $JOB_ARGS string\nthen that is replaced with the args entered during submission.\nIf using slurm, this switches to a simple direct sbatch submission instead\nof the default parallel job submission. All standard slurm job parameters\nare automatically inserted at the start of the file, so this script should\njust be the actual job running actions after that point."}, {Name: "SetupScript", Doc: "SetupScript contains optional lines of bash script code to insert at\nthe start of the job submission script, which is then followed by\nthe default script. For example, if a symbolic link to a large shared\nresource is needed, make that link here."}, {Name: "TimeFormat", Doc: "TimeFormat is the format for timestamps,\ndefaults to \"2006-01-02 15:04:05 MST\""}, {Name: "Filter", Doc: "Filter has parameters for filtering results."}, {Name: "Submit", Doc: "Submit has parameters for submitting jobs; set from last job run."}, {Name: "JobsColumnWidths", Doc: "JobsColumnWidths are the widths of the columns of the jobs table\nthat are set by dragging the handles in its header, in Dp, by name."}, {Name: "ResultsColumnWidths", Doc: "ResultsColumnWidths are the widths of the columns of the results\ntable that are set by dragging the handles in its header, in Dp, by name."}, {Name: "DataRoot", Doc: "DataRoot is the path to the root of the data to browse."}, {Name: "StartDir", Doc: "StartDir is the starting directory, where the app was originally started."}, {Name: "User", Doc: "User id as in system login name (i.e., user@system)."}, {Name: "UserShort", Doc: "UserShort is the first 3 letters of User,\nfor naming jobs (auto-set from User)."}}})
 
 var _ = types.AddType(&amp;types.Type{Name: "main.Result", IDName: "result", Doc: "Result has info for one loaded result, as a table.Table", Fields: []types.Field{{Name: "JobID", Doc: "job id for results"}, {Name: "Label", Doc: "short label used as a legend in the plot"}, {Name: "Message", Doc: "description of job"}, {Name: "Args", Doc: "args used in running job"}, {Name: "Path", Doc: "path to data"}, {Name: "Table", Doc: "result data"}}})
 
-var _ = types.AddType(&amp;types.Type{Name: "main.Simmer", IDName: "simmer", Doc: "Simmer manages the running and data analysis of results from simulations\nthat are run on remote server(s), within a Cogent Lab browser environment,\nwith the files as the left panel, and the Tabber as the right panel,\nwith the terminal running the goal shell below it.", Methods: []types.Method{{Name: "FetchJobBare", Doc: "FetchJobBare downloads results files from bare metal server.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"jid", "force"}}, {Name: "Jobs", Doc: "Jobs updates the Jobs tab with a Table showing all the Jobs\nwith their meta data. Uses the dbmeta.toml data compiled from\nthe Status function.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "UpdateSims", Doc: "Jobs updates the Jobs tab with a Table showing all the Jobs\nwith their meta data. Uses the dbmeta.toml data compiled from\nthe Status function.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Queue", Doc: "Queue runs a queue query command on the server and shows the results.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Status", Doc: "Status gets updated job.* files from the server for any job that\ndoesn't have a Finalized or Fetched status.  It updates the\nstatus based on the server job status query, assigning a\nstatus of Finalized if job is done.  Updates the dbmeta.toml\ndata based on current job data.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Fetch", Doc: "Fetch retrieves all the .tsv data files from the server\nfor any jobs not already marked as Fetched.\nOperates on the jobs selected in the Jobs table,\nor on all jobs if none selected.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Cancel", Doc: "Cancel cancels the jobs selected in the Jobs table,\nwith a confirmation prompt.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Delete", Doc: "Delete deletes the selected Jobs, with a confirmation prompt.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Archive", Doc: "Archive moves the selected Jobs to the Archive directory,\nlocally, and deletes them from the server,\nfor results that are useful but not immediately relevant.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Recover", Doc: "Recover recovers the jobs selected in the Jobs table,\nwith a confirmation prompt.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "OpenProject", Doc: "OpenProject opens the simulation project of the given simmer.json file,\nor of the directory with it, which can be given by any file in it, as\nfor a project that does not have that file yet (see [Simmer.openProject]).\nIf a project is already open, the project is opened in a new simmer app,\nas each app has one project.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"path"}}, {Name: "EditProject", Doc: "EditProject edits the settings of the project, saving them.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "NewProject", Doc: "NewProject makes a new simulation project for the simulation in the\ngiven directory, named as the directory, and opens it: it makes the\n~/simdata/&lt;name&gt;/&lt;user&gt; directory for its data, with a labscripts\ndirectory for its scripts, and a simdata symbolic link to it in the\nsimulation directory, with a simmer.json file for its settings.\nThe parts that exist already are kept.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"dir"}}, {Name: "Results", Doc: "Results loads specific .tsv data files from the jobs selected\nin the Jobs table, into the Results table.  There are often\nmultiple result files per job, so this step is necessary to\nchoose which such files to select for plotting.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Diff", Doc: "Diff shows the differences between two selected jobs, or if only\none job is selected, between that job and the current source directory.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Plot", Doc: "Plot concatenates selected Results data files and generates a plot\nof the resulting data.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "PlotMean", Doc: "PlotMean concatenates selected Results data files and generates a plot\nof the resulting data, computing the mean over the values in the\ngiven group columns to group values (e.g., across Epochs). Different\nresult files need different group columns: the columns are saved in\n[Project.GroupColumns], which is the default for the next time.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"groupColumns"}}, {Name: "Reset", Doc: "Reset resets the Results table", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Submit", Doc: "Submit submits a job on the server.\nCreates a new job dir based on incrementing counter,\nsynchronizing the job files. The parameters start from those of\nthe last job, and are saved in the project.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "ParamSearch", Doc: "ParamSearch runs parameter search jobs, one for each parameter.\nThe number of parameters is obtained by running the currently built\nsimulation executable locally with the -search-n argument, which\nreturns the total number of parameter searches to run.\nTHUS, YOU MUST BUILD THE LOCAL SIM WITH THE PARAM SEARCH CONFIGURED.\nThen, it launches that number of jobs with -search-at values from 1..n.\nThe jobs should write a job.label file for the searched parameter.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}}, Embeds: []types.Field{{Name: "Frame"}, {Name: "Browser"}}, Fields: []types.Field{{Name: "Project", Doc: "Project has the settings of the open simulation project,\nwhich are saved in its simmer.json file."}, {Name: "JobsTableView", Doc: "JobsTableView is the view of the jobs table."}, {Name: "JobsTable", Doc: "JobsTable is the jobs Table with one row per job."}, {Name: "ResultsTableView", Doc: "ResultsTableView has the results table."}, {Name: "ResultsList", Doc: "ResultsList is the list of result records."}, {Name: "BareMetal", Doc: "BareMetal RPC client."}, {Name: "BareMetalActive", Doc: "Status info from BareMetal"}, {Name: "BareMetalActiveTable"}, {Name: "lastConnect", Doc: "lastConnect is the time of the last try to connect to the server\n(see [Simmer.connectServer])."}}})
+var _ = types.AddType(&amp;types.Type{Name: "main.importRewrite", IDName: "import-rewrite", Doc: "importRewrite is an import path rewrite for the job copies of the\n.go files: Old (in the original module) becomes New (in the job module).", Fields: []types.Field{{Name: "Old"}, {Name: "New"}}})
+
+var _ = types.AddType(&amp;types.Type{Name: "main.Simmer", IDName: "simmer", Doc: "Simmer manages the running and data analysis of results from simulations\nthat are run on remote server(s), within a Cogent Lab browser environment,\nwith the files as the left panel, and the Tabber as the right panel,\nwith the terminal running the goal shell below it.", Methods: []types.Method{{Name: "FetchJobBare", Doc: "FetchJobBare downloads results files from bare metal server.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"jid", "force"}}, {Name: "Jobs", Doc: "Jobs updates the Jobs tab with a Table showing all the Jobs\nwith their meta data. Uses the dbmeta.toml data compiled from\nthe Status function.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "UpdateSims", Doc: "Jobs updates the Jobs tab with a Table showing all the Jobs\nwith their meta data. Uses the dbmeta.toml data compiled from\nthe Status function.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Queue", Doc: "Queue runs a queue query command on the server and shows the results.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Status", Doc: "Status gets updated job.* files from the server for any job that\ndoesn't have a Finalized or Fetched status.  It updates the\nstatus based on the server job status query, assigning a\nstatus of Finalized if job is done.  Updates the dbmeta.toml\ndata based on current job data.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Fetch", Doc: "Fetch retrieves all the .tsv data files from the server\nfor any jobs not already marked as Fetched.\nOperates on the jobs selected in the Jobs table,\nor on all jobs if none selected.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Cancel", Doc: "Cancel cancels the jobs selected in the Jobs table,\nwith a confirmation prompt.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Delete", Doc: "Delete deletes the selected Jobs, with a confirmation prompt.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Archive", Doc: "Archive moves the selected Jobs to the Archive directory,\nlocally, and deletes them from the server,\nfor results that are useful but not immediately relevant.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Recover", Doc: "Recover recovers the jobs selected in the Jobs table,\nwith a confirmation prompt.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "OpenProject", Doc: "OpenProject opens the simulation project of the given simmer.json file,\nor of the directory with it, which can be given by any file in it, as\nfor a project that does not have that file yet (see [Simmer.openProject]).\nIf a project is already open, the project is opened in a new simmer app,\nas each app has one project.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"path"}}, {Name: "EditProject", Doc: "EditProject edits the settings of the project, saving them, and\nupdating the toolbar, whose buttons depend on the server type.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "NewProject", Doc: "NewProject makes a new simulation project for the simulation in the\ngiven directory, named as the directory, and opens it: it makes the\n~/simdata/&lt;name&gt;/&lt;user&gt; directory for its data, and a simdata symbolic\nlink to it in the simulation directory, with a simmer.json file for its settings.\nThe parts that exist already are kept.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"dir"}}, {Name: "Results", Doc: "Results loads specific .tsv data files from the jobs selected\nin the Jobs table, into the Results table.  There are often\nmultiple result files per job, so this step is necessary to\nchoose which such files to select for plotting.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Diff", Doc: "Diff shows the differences between two selected jobs, or if only\none job is selected, between that job and the current source directory.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Plot", Doc: "Plot concatenates selected Results data files and generates a plot\nof the resulting data.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "PlotMean", Doc: "PlotMean concatenates selected Results data files and generates a plot\nof the resulting data, computing the mean over the values in the\ngiven group columns to group values (e.g., across Epochs). Different\nresult files need different group columns: the columns are saved in\n[Project.GroupColumns], which is the default for the next time.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}, Args: []string{"groupColumns"}}, {Name: "Reset", Doc: "Reset resets the Results table", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "Submit", Doc: "Submit submits a job on the server.\nCreates a new job dir based on incrementing counter,\nsynchronizing the job files. The parameters start from those of\nthe last job, and are saved in the project.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}, {Name: "ParamSearch", Doc: "ParamSearch runs parameter search jobs, one for each parameter.\nThe number of parameter searches is obtained by running the local\nsimulation executable locally with the -search-n argument, which\nprints the total number of parameter searches to run, optionally\nfollowed by the label of each job, one per line (other output before\nthe number is skipped).\nTHUS, YOU MUST BUILD THE LOCAL SIM WITH THE PARAM SEARCH CONFIGURED.\nThen, it launches that number of jobs with -search-at values from 1..n.\nThe jobs should write a job.label file for the searched parameter,\nand the label of each job is set to that label from the start,\nif the labels were printed.\nSee the emergent params README for how to set up a search.", Directives: []types.Directive{{Tool: "types", Directive: "add"}}}}, Embeds: []types.Field{{Name: "Frame"}, {Name: "Browser"}}, Fields: []types.Field{{Name: "Interpreter", Doc: "Interpreter is the goal interpreter of simmer, which runs its goal\nshell in the terminal, and the commands of its jobs."}, {Name: "Project", Doc: "Project has the settings of the open simulation project,\nwhich are saved in its simmer.json file."}, {Name: "JobsTableView", Doc: "JobsTableView is the view of the jobs table."}, {Name: "JobsTable", Doc: "JobsTable is the jobs Table with one row per job."}, {Name: "ResultsTableView", Doc: "ResultsTableView has the results table."}, {Name: "ResultsList", Doc: "ResultsList is the list of result records."}, {Name: "BareMetal", Doc: "BareMetal RPC client."}, {Name: "BareMetalActive", Doc: "Status info from BareMetal"}, {Name: "BareMetalActiveTable"}, {Name: "lastConnect", Doc: "lastConnect is the time of the last try to connect to the server\n(see [Simmer.connectServer])."}}})
 
 // NewSimmer returns a new [Simmer] with the given optional parent:
 // Simmer manages the running and data analysis of results from simulations
@@ -7211,13 +7477,39 @@ var _ = types.AddFunc(&amp;types.Func{Name: "main.asteraEnv", Doc: "asteraEnv se
 
 var _ = types.AddFunc(&amp;types.Func{Name: "main.asteraEntryName", Doc: "asteraEntryName returns the name of the Entry with the given prefix\nin the given actl output, which is the last one, or \"\".", Args: []string{"out", "prefix"}, Returns: []string{"string"}})
 
+var _ = types.AddFunc(&amp;types.Func{Name: "main.statusCount", Doc: "statusCount returns the given status of a job with the given number n\nof its runs in it, as status:n, if the job has more than one run\n(nruns), or just the status.", Args: []string{"status", "n", "nruns"}, Returns: []string{"string"}})
+
 var _ = types.AddFunc(&amp;types.Func{Name: "main.kubeName", Doc: "kubeName returns s as a valid Kubernetes name: lowercase letters,\ndigits and dashes, starting and ending with a letter or digit.", Args: []string{"s"}, Returns: []string{"string"}})
 
 var _ = types.AddFunc(&amp;types.Func{Name: "main.sortedPairs", Doc: "sortedPairs returns the key, value pairs of the given map, sorted by key.", Args: []string{"m"}, Returns: []string{"[][2]string"}})
 
 var _ = types.AddFunc(&amp;types.Func{Name: "main.goalError", Doc: "goalError returns the errors of the goal commands since the start of\nthe operation (their messages are in the terminal).", Returns: []string{"error"}})
 
+var _ = types.AddFunc(&amp;types.Func{Name: "main.helperReady", Args: []string{"key"}, Returns: []string{"bool"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.setHelperReady", Doc: "setHelperReady records that the helper pod is running (ok), or that it\nmust be checked again before the next exec (!ok, after an error).", Args: []string{"key", "ok"}})
+
 var _ = types.AddFunc(&amp;types.Func{Name: "main.shq", Doc: "shq quotes s for sh.", Args: []string{"s"}, Returns: []string{"string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.kubeFilesScript", Doc: "kubeFilesScript returns a sh script that writes a tar.gz of the files of\nthe given jobs that match the given globs (relative to each job\ndirectory), with paths jid/file, to stdout (nothing if there are none).", Args: []string{"root", "jids", "globs"}, Returns: []string{"string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.untarJobs", Doc: "untarJobs extracts a tar.gz of job files (jid/file) into dir, making the\ndirectories of the jobs first ([baremetal.Untar] does not make them).", Args: []string{"r", "dir", "jids"}, Returns: []string{"error"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.parseServerStatus", Doc: "parseServerStatus parses a listing of server jobs (actl queue list or\nkubectl get jobs), with the job name first on each line, into a map\nfrom name to the line, with its fields separated by single spaces.", Args: []string{"out"}, Returns: []string{"map[string]string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.runsStatus", Doc: "runsStatus returns the status of a job from the names of its status\nfiles (see [kubeStatusFiles]) and the contents of its per-run .exit\nfiles, as for [Simmer.kubeRunsStatus]: Pending, Running:n, Failed:n\n(once all the runs are done), or Done.", Args: []string{"files", "exits", "nruns"}, Returns: []string{"string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.modulePath", Doc: "modulePath returns the module path in the go.mod file in dir,\nor \"\" if there is none.", Args: []string{"dir"}, Returns: []string{"string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.jobCodeDir", Doc: "jobCodeDir returns where code dir ed (relative to the project dir)\ngoes in the job: ed without its leading \"../\" elements, so that a\ncode dir outside the project dir (e.g., ../conflict/cfenv for a\npackage shared with a sibling sim) is inside the job, at conflict/cfenv.", Args: []string{"ed"}, Returns: []string{"string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.importRewrites", Doc: "importRewrites returns the import path rewrites for a job of the\nproject in startDir, in the module in gomodDir, whose import path is\norigBase (the Package, or the module path). The project's packages\n(origBase + its dir in the module) go to projPath, and code dirs\noutside the project dir go to projPath + [jobCodeDir].\nThey are in order of decreasing Old length, so the most specific\nrewrite applies first.", Args: []string{"origBase", "gomodDir", "startDir", "projPath", "codeDirs"}, Returns: []string{"importRewrite"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.isPathChar", Doc: "isPathChar returns whether c can be part of an import path element,\nso a rewrite must not start or end next to it: .../sims/conflict is\nnot in .../sims/conflict_ff. \".\" ends a path, as in pkg.Type in typegen.", Args: []string{"c"}, Returns: []string{"bool"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.rewriteImports", Doc: "rewriteImports applies the rewrites to src, only where the Old path\nis a whole path (not part of a longer path element), each once.", Args: []string{"src", "rws"}, Returns: []string{"string"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.rewriteImportsInFile", Doc: "rewriteImportsInFile applies [rewriteImports] to the given file.", Args: []string{"fname", "rws"}, Returns: []string{"error"}})
 
 var _ = types.AddFunc(&amp;types.Func{Name: "main.saveRecentProjects", Doc: "saveRecentProjects saves the [RecentProjects] in the app data directory."})
 
@@ -7242,6 +7534,8 @@ var _ = types.AddFunc(&amp;types.Func{Name: "main.main"})
 var _ = types.AddFunc(&amp;types.Func{Name: "main.Interactive", Doc: "Interactive is the cli function that gets called by default at gui startup.\nIt opens the project given on the command line, or the one in the\ncurrent directory, if any, and otherwise shows the recent projects,\nand runs the goal shell in the terminal of the window.", Args: []string{"c", "in"}, Returns: []string{"error"}})
 
 var _ = types.AddFunc(&amp;types.Func{Name: "main.NewSimmerWindow", Doc: "NewSimmerWindow returns a new Simmer window using given interpreter,\nwithout a project (see [Simmer.OpenProject]).\ndo RunWindow on resulting [core.Body] to open the window.", Args: []string{"in"}, Returns: []string{"Body", "Simmer"}})
+
+var _ = types.AddFunc(&amp;types.Func{Name: "main.parseSearchN", Doc: "parseSearchN parses the output of a sim run with -search-n: the first\nline that is an integer is the number of search jobs, and the next\nthat many non-empty lines, if there are that many, are the labels of\nthe jobs (as the jobs save them in job.label). Other output before\nthe number (e.g., from configuring the sim) and after the labels\n(e.g., \"&lt;sim&gt; func1 succeeded\" from cli.Run) is skipped.", Args: []string{"out"}, Returns: []string{"int", "[]string", "error"}})
 </pre>
 		
 		</div>
