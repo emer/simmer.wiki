@@ -55,7 +55,7 @@
 			<div id="nav">
 				<select id="files">
 				
-				<option value="file0">github.com/emer/simmer/astera.go (26.7%)</option>
+				<option value="file0">github.com/emer/simmer/astera.go (27.1%)</option>
 				
 				<option value="file1">github.com/emer/simmer/bare.go (17.5%)</option>
 				
@@ -352,10 +352,10 @@ func (sr *Simmer) DeleteJobsAstera(jobs []string) error {
 
 // QueueAstera shows the Entries of the user and the pools of the namespace,
 // with the node of each worker of the Entries that are running, and the
-// load of the queue: the Entries of all users in the namespace, the
-// resources allocated and requested in the KAI queue of the namespace and
-// that of its pool (all the queues in it), and the free resources of the
-// nodes of the pool of the Queue (see [Simmer.asteraQueueNodes]).
+// load of the queue: the resources allocated and requested in the KAI
+// queue of the namespace and that of its pool (all the queues in it), and
+// the free resources of the nodes of the pool of the Queue (see
+// [Simmer.asteraQueueNodes]).
 func (sr *Simmer) QueueAstera() {
         <span class="cov0" title="0">sr.kubeStart()
         ts := sr.Tabs.AsLab()
@@ -371,7 +371,6 @@ func (sr *Simmer) QueueAstera() {
         <span class="cov0" title="0">jp := `jsonpath={range .items[*]}{.metadata.name}{"\t"}{.status.allocated}{"\t"}{.status.requested}{"\n"}{end}`
         list := goalrun.OutputErrOK("actl", "queue", "list", "-n", ns, "--no-color", "&lt;", "/dev/null")
         pools := goalrun.OutputErrOK("actl", "queue", "pools", "-n", ns, "--no-color", "&lt;", "/dev/null")
-        all := goalrun.OutputErrOK("actl", "queue", "list", "-A", "-n", ns, "--no-color", "&lt;", "/dev/null")
         kai := goalrun.OutputErrOK("kubectl", "get", "queues.scheduling.run.ai", queue, pool, "-o", jp, "&lt;", "/dev/null")
         sep := "\n" + strings.Repeat("#", 60) + "\n"
         out := list + sep
@@ -380,7 +379,6 @@ func (sr *Simmer) QueueAstera() {
                 <span class="cov0" title="0">out += "Workers of the Entries, with their nodes:\n" + workers + sep
 </span>        }
         <span class="cov0" title="0">out += pools + sep
-        out += "Entries of all users:\n" + all + sep
         out += "KAI queues: allocated, requested:\n" + kai + sep
         out += "Nodes of the Queue in pool " + pool + ": " + sr.asteraQueueNodes(pool) + "\n" + time.Now().Format(sr.Project.TimeFormat)
         ts.EditorString("Queue", out)</span>
