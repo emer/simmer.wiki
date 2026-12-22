@@ -105,7 +105,7 @@
 				
 				<option value="file24">github.com/emer/simmer/queuenodes.go (97.5%)</option>
 				
-				<option value="file25">github.com/emer/simmer/results.go (37.0%)</option>
+				<option value="file25">github.com/emer/simmer/results.go (37.2%)</option>
 				
 				<option value="file26">github.com/emer/simmer/simmer.go (79.0%)</option>
 				
@@ -2362,7 +2362,7 @@ const StatusN Status = 6
 
 var _StatusValueMap = map[string]Status{`NoStatus`: 0, `Pending`: 1, `Running`: 2, `Completed`: 3, `Canceled`: 4, `Errored`: 5}
 
-var _StatusDescMap = map[Status]string{0: `NoStatus is the unknown status state.`, 1: `Pending means the job has been submitted, but not yet run.`, 2: `Running means the job is running.`, 3: `Completed means the job finished on its own, with no error status.`, 4: `Canceled means the job was canceled by the user.`, 5: `Errored means the job quit with an error`}
+var _StatusDocMap = map[Status]string{0: `NoStatus is the unknown status state.`, 1: `Pending means the job has been submitted, but not yet run.`, 2: `Running means the job is running.`, 3: `Completed means the job finished on its own, with no error status.`, 4: `Canceled means the job was canceled by the user.`, 5: `Errored means the job quit with an error`}
 
 var _StatusMap = map[Status]string{0: `NoStatus`, 1: `Pending`, 2: `Running`, 3: `Completed`, 4: `Canceled`, 5: `Errored`}
 
@@ -2379,8 +2379,8 @@ func (i Status) Int64() int64 { <span class="cov0" title="0">return int64(i) }</
 // SetInt64 sets the Status value from an int64.
 func (i *Status) SetInt64(in int64) { <span class="cov0" title="0">*i = Status(in) }</span>
 
-// Desc returns the description of the Status value.
-func (i Status) Desc() string { <span class="cov0" title="0">return enums.Desc(i, _StatusDescMap) }</span>
+// Doc returns the description of the Status value.
+func (i Status) Doc() string { <span class="cov0" title="0">return enums.Doc(i, _StatusDocMap) }</span>
 
 // StatusValues returns all possible values for the type Status.
 func StatusValues() []Status { <span class="cov0" title="0">return _StatusValues }</span>
@@ -3735,7 +3735,7 @@ const ServerTypesN ServerTypes = 4
 
 var _ServerTypesValueMap = map[string]ServerTypes{`BareMetal`: 0, `Slurm`: 1, `Kube`: 2, `Astera`: 3}
 
-var _ServerTypesDescMap = map[ServerTypes]string{0: `BareMetal uses the simmer/baremetal job manager which runs jobs through ssh with no job manager on the server.`, 1: `Slurm uses the slurm job manager.`, 2: `Kube runs the jobs on a Kubernetes cluster with kubectl, as standard Indexed Jobs (see kube.go): one Job per simmer job, with one pod per run ([JobParams.NRuns]), on a shared volume ([KubeParams.SharedPVC]). The SSH server is not used.`, 3: `Astera runs the jobs on the Astera Kubernetes cluster, as actl Queue Entries (see astera.go and https://actl.astera.sh), with the Kube mechanisms for the shared volume, status and results.`}
+var _ServerTypesDocMap = map[ServerTypes]string{0: `BareMetal uses the simmer/baremetal job manager which runs jobs through ssh with no job manager on the server.`, 1: `Slurm uses the slurm job manager.`, 2: `Kube runs the jobs on a Kubernetes cluster with kubectl, as standard Indexed Jobs (see kube.go): one Job per simmer job, with one pod per run ([JobParams.NRuns]), on a shared volume ([KubeParams.SharedPVC]). The SSH server is not used.`, 3: `Astera runs the jobs on the Astera Kubernetes cluster, as actl Queue Entries (see astera.go and https://actl.astera.sh), with the Kube mechanisms for the shared volume, status and results.`}
 
 var _ServerTypesMap = map[ServerTypes]string{0: `BareMetal`, 1: `Slurm`, 2: `Kube`, 3: `Astera`}
 
@@ -3754,8 +3754,8 @@ func (i ServerTypes) Int64() int64 { <span class="cov0" title="0">return int64(i
 // SetInt64 sets the ServerTypes value from an int64.
 func (i *ServerTypes) SetInt64(in int64) { <span class="cov0" title="0">*i = ServerTypes(in) }</span>
 
-// Desc returns the description of the ServerTypes value.
-func (i ServerTypes) Desc() string { <span class="cov0" title="0">return enums.Desc(i, _ServerTypesDescMap) }</span>
+// Doc returns the description of the ServerTypes value.
+func (i ServerTypes) Doc() string { <span class="cov0" title="0">return enums.Doc(i, _ServerTypesDocMap) }</span>
 
 // ServerTypesValues returns all possible values for the type ServerTypes.
 func ServerTypesValues() []ServerTypes { <span class="cov0" title="0">return _ServerTypesValues }</span>
@@ -6549,7 +6549,8 @@ func (sr *Simmer) Plot() { //types:add
                 <span class="cov0" title="0">core.MessageSnackbar(sr, "Plot: no results available to plot")
                 return
 </span>        }
-        <span class="cov0" title="0">jis := tv.SelectedIndexesList(false)
+        <span class="cov0" title="0">jis := tv.SelectedIndexes()
+        slices.Reverse(jis) // last first
         if len(jis) == 0 </span>{
                 <span class="cov0" title="0">core.MessageSnackbar(sr, "Plot: No Results rows selected")
                 return
@@ -6585,7 +6586,8 @@ func (sr *Simmer) PlotMean(groupColumns []string) { //types:add
                 <span class="cov0" title="0">core.MessageSnackbar(sr, "PlotMean: no results available to plot")
                 return
 </span>        }
-        <span class="cov8" title="1">jis := tv.SelectedIndexesList(false)
+        <span class="cov8" title="1">jis := tv.SelectedIndexes()
+        slices.Reverse(jis) // last first
         if len(jis) == 0 </span>{
                 <span class="cov0" title="0">core.MessageSnackbar(sr, "PlotMean: No Results rows selected")
                 return
