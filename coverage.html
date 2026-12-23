@@ -93,27 +93,29 @@
 				
 				<option value="file18">github.com/emer/simmer/jobs.go (17.0%)</option>
 				
-				<option value="file19">github.com/emer/simmer/kube.go (35.1%)</option>
+				<option value="file19">github.com/emer/simmer/kube.go (34.4%)</option>
 				
 				<option value="file20">github.com/emer/simmer/kubebatch.go (26.4%)</option>
 				
-				<option value="file21">github.com/emer/simmer/notebooks.go (84.4%)</option>
+				<option value="file21">github.com/emer/simmer/kubecopy.go (77.5%)</option>
 				
-				<option value="file22">github.com/emer/simmer/paths.go (77.6%)</option>
+				<option value="file22">github.com/emer/simmer/notebooks.go (84.4%)</option>
 				
-				<option value="file23">github.com/emer/simmer/project.go (75.3%)</option>
+				<option value="file23">github.com/emer/simmer/paths.go (77.6%)</option>
 				
-				<option value="file24">github.com/emer/simmer/queuenodes.go (97.5%)</option>
+				<option value="file24">github.com/emer/simmer/project.go (75.3%)</option>
 				
-				<option value="file25">github.com/emer/simmer/results.go (37.2%)</option>
+				<option value="file25">github.com/emer/simmer/queuenodes.go (97.5%)</option>
 				
-				<option value="file26">github.com/emer/simmer/simmer.go (79.0%)</option>
+				<option value="file26">github.com/emer/simmer/results.go (37.2%)</option>
 				
-				<option value="file27">github.com/emer/simmer/slurm.go (4.1%)</option>
+				<option value="file27">github.com/emer/simmer/simmer.go (79.0%)</option>
 				
-				<option value="file28">github.com/emer/simmer/submit.go (8.5%)</option>
+				<option value="file28">github.com/emer/simmer/slurm.go (4.1%)</option>
 				
-				<option value="file29">github.com/emer/simmer/typegen.go (5.9%)</option>
+				<option value="file29">github.com/emer/simmer/submit.go (8.5%)</option>
+				
+				<option value="file30">github.com/emer/simmer/typegen.go (5.9%)</option>
 				
 				</select>
 			</div>
@@ -4374,6 +4376,7 @@ package main
 
 import (
         "bytes"
+        "context"
         "fmt"
         "io"
         "os"
@@ -4717,7 +4720,8 @@ func (sr *Simmer) kubeShell(args ...string) {
 // the project (where kubesh starts), and the last arg is the destination,
 // which can be a directory. For example, kubecp x.wts.gz : uploads
 // x.wts.gz to the jobs directory, and kubecp :ore00041/job.0.out .
-// downloads that file. It copies files only, not directories.
+// downloads that file. It copies files only, not directories. It shows the
+// progress, and goes on when the connection is lost (see [podCopy]).
 func (sr *Simmer) kubeCopy(args ...string) {
         <span class="cov0" title="0">if st := sr.Project.Server.Server; st != Kube &amp;&amp; st != Astera </span>{
                 <span class="cov0" title="0">fmt.Println("kubecp: the server of the project is not Kube or Astera")
@@ -4747,29 +4751,40 @@ func (sr *Simmer) kubeCopy(args ...string) {
                         <span class="cov0" title="0">fmt.Println("kubecp:", a, "-&gt;", args[len(args)-1], ": one of the source and destination must be remote (start with :) and the other local")
                         return
 </span>                }
-                <span class="cov0" title="0">var err error
-                if dstRemote </span>{
-                        <span class="cov0" title="0">if st, serr := os.Stat(src); serr != nil || st.IsDir() </span>{
+                <span class="cov0" title="0">if dstRemote </span>{
+                        <span class="cov0" title="0">if st, err := os.Stat(src); err != nil || st.IsDir() </span>{
                                 <span class="cov0" title="0">fmt.Println("kubecp:", src, "is not a file")
                                 continue</span>
                         }
-                        <span class="cov0" title="0">b := shq(path.Base(filepath.ToSlash(src)))
-                        script := "d=" + shq(dst) + "; [ -d \"$d\" ] &amp;&amp; d=\"$d\"/" + b + "; mkdir -p \"$(dirname \"$d\")\" &amp;&amp; cat &gt; \"$d\" &amp;&amp; echo \"$d\""
-                        err = sr.kubeExecFrom(script, src)</span>
-                } else {
-                        <span class="cov0" title="0">d := dst
-                        if st, serr := os.Stat(d); serr == nil &amp;&amp; st.IsDir() </span>{
+                }
+                <span class="cov0" title="0">pod, err := sr.kubeHelper()
+                if err != nil </span>{
+                        <span class="cov0" title="0">fmt.Println("kubecp:", err)
+                        return
+</span>                }
+                <span class="cov0" title="0">ctx := goalrun.Ctx // done for Control+C
+                if ctx == nil || ctx.Err() != nil </span>{
+                        <span class="cov0" title="0">ctx = context.Background()
+</span>                }
+                <span class="cov0" title="0">pc := newPodCopy(kubectlRunner(sr.kubeNamespace(), pod), path.Base(filepath.ToSlash(src)), copyTerminal())
+                d := dst
+                if dstRemote </span>{
+                        <span class="cov0" title="0">d, err = pc.upload(ctx, src, dst)
+</span>                } else {
+                        <span class="cov0" title="0">if st, serr := os.Stat(d); serr == nil &amp;&amp; st.IsDir() </span>{
                                 <span class="cov0" title="0">d = filepath.Join(d, path.Base(src))
 </span>                        }
-                        <span class="cov0" title="0">if err = sr.kubeExecTo("cat "+shq(src), d); err != nil </span>{
-                                <span class="cov0" title="0">os.Remove(d)
-</span>                        } else {
-                                <span class="cov0" title="0">fmt.Println(d)
-</span>                        }
+                        <span class="cov0" title="0">err = pc.download(ctx, src, d)</span>
                 }
-                <span class="cov0" title="0">if err != nil </span>{
-                        <span class="cov0" title="0">fmt.Println("kubecp:", a, err)
+                <span class="cov0" title="0">if ctx.Err() != nil </span>{
+                        <span class="cov0" title="0">fmt.Println("kubecp:", a, "stopped: the same kubecp goes on from there")
+                        return
 </span>                }
+                <span class="cov0" title="0">if sr.helperError(err) != nil </span>{
+                        <span class="cov0" title="0">fmt.Println("kubecp:", a, err)
+                        continue</span>
+                }
+                <span class="cov0" title="0">fmt.Printf("%s  (%s)\n", d, pc.summary())</span>
         }
 }
 
@@ -5465,6 +5480,515 @@ func (sr *Simmer) kubeFetchJobs(jids []string, force bool) error {
 package main
 
 import (
+        "bytes"
+        "context"
+        "crypto/sha256"
+        "encoding/hex"
+        "errors"
+        "fmt"
+        "io"
+        "os"
+        "os/exec"
+        "path/filepath"
+        "strconv"
+        "strings"
+        "sync/atomic"
+        "time"
+)
+
+// The connections of kubectl exec can drop at any time, as when a proxy
+// closes them, so a [podCopy] of a large file goes on from where it
+// stopped, on a new connection, and compares the checksums at the end.
+// The data goes to a file with [partSuffix] next to the destination, which
+// is renamed at the end, so the destination is always a complete file, and
+// a copy that was stopped can go on when it is run again.
+
+const (
+        // partSuffix is added to the name of the destination during a copy.
+        partSuffix = ".part"
+
+        // copyBlock is the block size of dd: a copy goes on from a multiple of it.
+        copyBlock = 1 &lt;&lt; 20
+
+        // missingExit is the exit code of the scripts when the source is not
+        // a file, for which it makes no sense to try again.
+        missingExit = 3
+)
+
+// podRunner runs the given sh script in a pod, with the given input and
+// output, which can be nil.
+type podRunner func(ctx context.Context, script string, in io.Reader, out io.Writer) error
+
+// kubectlRunner returns a [podRunner] that runs scripts with kubectl exec
+// in the given pod. It does not use the goal shell, for which each error
+// would stop the commands that follow.
+func kubectlRunner(ns, pod string) podRunner {
+        <span class="cov0" title="0">return func(ctx context.Context, script string, in io.Reader, out io.Writer) error </span>{
+                <span class="cov0" title="0">args := []string{"-n", ns, "exec"}
+                if in != nil </span>{
+                        <span class="cov0" title="0">args = append(args, "-i")
+</span>                }
+                <span class="cov0" title="0">return runCopyCommand(exec.CommandContext(ctx, "kubectl", append(args, pod, "--", "sh", "-c", script)...), in, out)</span>
+        }
+}
+
+// runCopyCommand runs the given command, with the last line of its stderr
+// in the error.
+func runCopyCommand(cmd *exec.Cmd, in io.Reader, out io.Writer) error {
+        <span class="cov8" title="1">var stderr bytes.Buffer
+        cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &amp;stderr
+        cmd.WaitDelay = 2 * time.Second
+        err := cmd.Run()
+        if err == nil </span>{
+                <span class="cov8" title="1">return nil
+</span>        }
+        <span class="cov8" title="1">if msg := strings.TrimSpace(stderr.String()); msg != "" </span>{
+                <span class="cov8" title="1">return fmt.Errorf("%s: %w", msg[strings.LastIndexByte(msg, '\n')+1:], err)
+</span>        }
+        <span class="cov8" title="1">return err</span>
+}
+
+// permanentError is an error for which a copy does not try again.
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { <span class="cov0" title="0">return e.error }</span>
+
+// podCopy copies one file to or from a pod.
+type podCopy struct {
+        run podRunner
+
+        // name is the name of the file, for the progress.
+        name string
+
+        // show is where the progress is shown, if it is non-nil.
+        show io.Writer
+
+        // maxTries is the number of successive tries that make no progress
+        // after which the copy stops.
+        maxTries int
+
+        // wait is the time to wait after the first of the tries that make no
+        // progress: it doubles for each of them, up to 16 times.
+        wait time.Duration
+
+        // stall is the time without any data after which a connection is
+        // taken to be lost.
+        stall time.Duration
+
+        // size is the size of the file, and done the bytes copied so far.
+        size int64
+        done atomic.Int64
+
+        // resumes is the number of times that the copy went on after an error.
+        resumes int
+
+        // start and startDone are the time when the copy started, and the
+        // bytes that were there from an earlier one.
+        start     time.Time
+        startDone int64
+}
+
+func newPodCopy(run podRunner, name string, show io.Writer) *podCopy {
+        <span class="cov8" title="1">return &amp;podCopy{run: run, name: name, show: show, maxTries: 6, wait: time.Second, stall: time.Minute, start: time.Now()}
+</span>}
+
+// download copies the file at the path src in the pod to the local path dst.
+func (pc *podCopy) download(ctx context.Context, src, dst string) error {
+        <span class="cov8" title="1">if p, err := filepath.EvalSymlinks(dst); err == nil </span>{
+                <span class="cov8" title="1">dst = p // replace the file, not the link to it
+</span>        }
+        <span class="cov8" title="1">q := shq(src)
+        out, err := pc.output(ctx, fmt.Sprintf("[ -f %s ] || { echo %s is not a file &gt;&amp;2; exit %d; }; wc -c &lt; %s", q, q, missingExit, q))
+        if err != nil </span>{
+                <span class="cov8" title="1">return err
+</span>        }
+        <span class="cov8" title="1">if pc.size, err = strconv.ParseInt(out, 10, 64); err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov8" title="1">part, err := os.OpenFile(dst+partSuffix, os.O_RDWR|os.O_CREATE, 0666)
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov8" title="1">defer part.Close()
+        have := func() (int64, error) </span>{
+                <span class="cov8" title="1">fi, err := part.Stat()
+                if err != nil </span>{
+                        <span class="cov0" title="0">return 0, permanentError{err}
+</span>                }
+                <span class="cov8" title="1">return fi.Size(), nil</span>
+        }
+        <span class="cov8" title="1">send := func(ctx context.Context, off int64) error </span>{
+                <span class="cov8" title="1">if err := part.Truncate(off); err != nil </span>{
+                        <span class="cov0" title="0">return permanentError{err}
+</span>                }
+                <span class="cov8" title="1">if _, err := part.Seek(off, io.SeekStart); err != nil </span>{
+                        <span class="cov0" title="0">return permanentError{err}
+</span>                }
+                <span class="cov8" title="1">w := &amp;countWriter{w: part, n: &amp;pc.done}
+</span>                // only up to the size, as the file may be growing
+                <span class="cov8" title="1">err := pc.run(ctx, fmt.Sprintf("dd if=%s bs=%d skip=%d 2&gt;/dev/null | head -c %d", q, copyBlock, off/copyBlock, pc.size-off), nil, w)
+                if w.err != nil </span>{ // such as a full disk
+                        <span class="cov0" title="0">return permanentError{w.err}
+</span>                }
+                <span class="cov8" title="1">return err</span>
+        }
+        <span class="cov8" title="1">same := func() (bool, error) </span>{
+                <span class="cov8" title="1">remote, err := pc.output(ctx, fmt.Sprintf("head -c %d %s | sha256sum", pc.size, q))
+                if err != nil </span>{
+                        <span class="cov0" title="0">return false, err
+</span>                }
+                <span class="cov8" title="1">if _, err := part.Seek(0, io.SeekStart); err != nil </span>{
+                        <span class="cov0" title="0">return false, err
+</span>                }
+                <span class="cov8" title="1">return sameSum(remote, part)</span>
+        }
+        <span class="cov8" title="1">if err := pc.transfer(ctx, have, send, same); err != nil </span>{
+                <span class="cov8" title="1">return err
+</span>        }
+        <span class="cov8" title="1">if err := part.Close(); err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov8" title="1">return os.Rename(dst+partSuffix, dst)</span>
+}
+
+// upload copies the local file src to the path dst in the pod, which can
+// be a directory, returning the path of the file there.
+func (pc *podCopy) upload(ctx context.Context, src, dst string) (string, error) {
+        <span class="cov8" title="1">f, err := os.Open(src)
+        if err != nil </span>{
+                <span class="cov0" title="0">return "", err
+</span>        }
+        <span class="cov8" title="1">defer f.Close()
+        fi, err := f.Stat()
+        if err != nil </span>{
+                <span class="cov0" title="0">return "", err
+</span>        }
+        <span class="cov8" title="1">pc.size = fi.Size()
+        d, err := pc.output(ctx, fmt.Sprintf(`d=%s; [ -d "$d" ] &amp;&amp; d="$d"/%s; mkdir -p "$(dirname "$d")" || exit 1; [ -e "$d" ] &amp;&amp; d=$(readlink -f "$d"); echo "$d"`, shq(dst), shq(filepath.Base(src))))
+        if err != nil </span>{
+                <span class="cov0" title="0">return "", err
+</span>        }
+        <span class="cov8" title="1">q := shq(d + partSuffix)
+        have := func() (int64, error) </span>{
+                <span class="cov8" title="1">out, err := pc.output(ctx, fmt.Sprintf("if [ -f %s ]; then wc -c &lt; %s; else echo 0; fi", q, q))
+                if err != nil </span>{
+                        <span class="cov0" title="0">return 0, err
+</span>                }
+                <span class="cov8" title="1">return strconv.ParseInt(out, 10, 64)</span>
+        }
+        <span class="cov8" title="1">send := func(ctx context.Context, off int64) error </span>{
+                <span class="cov8" title="1">r := io.NewSectionReader(f, off, pc.size-off)
+</span>                // dd writes at the offset, instead of appending, because the one of
+                // a lost connection may still write its last data. Without the echo,
+                // kubectl exec ends early, with none of the data written.
+                <span class="cov8" title="1">script := fmt.Sprintf("dd of=%s bs=%d seek=%d conv=notrunc 2&gt;/dev/null &amp;&amp; echo ok", q, copyBlock, off/copyBlock)
+                if off == 0 </span>{
+                        <span class="cov8" title="1">script = "rm -f " + q + "; " + script
+</span>                }
+                <span class="cov8" title="1">return pc.run(ctx, script, &amp;countReader{r: r, n: &amp;pc.done}, io.Discard)</span>
+        }
+        <span class="cov8" title="1">same := func() (bool, error) </span>{
+                <span class="cov8" title="1">remote, err := pc.output(ctx, "sha256sum &lt; "+q)
+                if err != nil </span>{
+                        <span class="cov0" title="0">return false, err
+</span>                }
+                <span class="cov8" title="1">return sameSum(remote, io.NewSectionReader(f, 0, pc.size))</span>
+        }
+        <span class="cov8" title="1">if err := pc.transfer(ctx, have, send, same); err != nil </span>{
+                <span class="cov8" title="1">return d, err
+</span>        }
+        <span class="cov8" title="1">_, err = pc.output(ctx, fmt.Sprintf("if [ -f %s ]; then mv -f %s %s; fi", q, q, shq(d)))
+        return d, err</span>
+}
+
+// transfer copies the data of the file, until all of it is there and its
+// checksum is right: have returns the size of the data that is there, send
+// sends the data from the given offset, which is a multiple of
+// [copyBlock], and same returns whether the checksums are the same.
+func (pc *podCopy) transfer(ctx context.Context, have func() (int64, error), send func(ctx context.Context, off int64) error, same func() (bool, error)) error {
+        <span class="cov8" title="1">defer pc.clearLine()
+        n, err := have()
+        if err != nil </span>{
+                <span class="cov0" title="0">return err
+</span>        }
+        <span class="cov8" title="1">if n &gt; pc.size </span>{
+                <span class="cov8" title="1">n = 0 // from another version of the file
+</span>        }
+        <span class="cov8" title="1">pc.start, pc.startDone = time.Now(), n
+        for restarted := false; ; restarted = true </span>{
+                <span class="cov8" title="1">if err := pc.sendAll(ctx, n, have, send); err != nil </span>{
+                        <span class="cov8" title="1">return err
+</span>                }
+                <span class="cov8" title="1">pc.showLine("checking")
+                ok, err := same()
+                if err != nil </span>{
+                        <span class="cov0" title="0">return err
+</span>                }
+                <span class="cov8" title="1">if ok </span>{
+                        <span class="cov8" title="1">return nil
+</span>                }
+                // what was there may be from another version of the file
+                <span class="cov8" title="1">if restarted </span>{
+                        <span class="cov0" title="0">return errors.New("the checksum of the copy is wrong: is the file changing?")
+</span>                }
+                <span class="cov8" title="1">n = 0
+                pc.start, pc.startDone = time.Now(), 0</span>
+        }
+}
+
+// sendAll sends the data from the given offset to the end of the file, on
+// as many connections as it takes.
+func (pc *podCopy) sendAll(ctx context.Context, n int64, have func() (int64, error), send func(ctx context.Context, off int64) error) error {
+        <span class="cov8" title="1">tries := 0
+</span>        // an empty file must still be made
+        <span class="cov8" title="1">for first := true; n &lt; pc.size || (first &amp;&amp; n == 0); first = false </span>{
+                <span class="cov8" title="1">off := n - n%copyBlock
+                pc.done.Store(off)
+                serr := pc.watch(ctx, func(ctx context.Context) error </span>{ <span class="cov8" title="1">return send(ctx, off) }</span>)
+                <span class="cov8" title="1">if ctx.Err() != nil </span>{
+                        <span class="cov8" title="1">return ctx.Err()
+</span>                }
+                <span class="cov8" title="1">var perm permanentError
+                if errors.As(serr, &amp;perm) </span>{
+                        <span class="cov0" title="0">return serr
+</span>                }
+                <span class="cov8" title="1">got, err := have()
+                if err != nil </span>{
+                        <span class="cov0" title="0">return err
+</span>                }
+                <span class="cov8" title="1">if got &gt; pc.size </span>{
+                        <span class="cov0" title="0">return errors.New("the copy is larger than the file: is another copy of it running?")
+</span>                }
+                <span class="cov8" title="1">if got == pc.size </span>{
+                        <span class="cov8" title="1">return nil
+</span>                }
+                // less than a block does not count, as it is sent again
+                <span class="cov8" title="1">if got-got%copyBlock &gt; off </span>{
+                        <span class="cov8" title="1">tries = 0
+</span>                } else {
+                        <span class="cov8" title="1">tries++
+                        if tries &gt;= pc.maxTries </span>{
+                                <span class="cov8" title="1">if serr == nil </span>{
+                                        <span class="cov0" title="0">serr = errors.New("the connection closed early")
+</span>                                }
+                                <span class="cov8" title="1">return serr</span>
+                        }
+                        <span class="cov8" title="1">if err := pc.pause(ctx, tries); err != nil </span>{
+                                <span class="cov0" title="0">return err
+</span>                        }
+                }
+                <span class="cov8" title="1">pc.resumes++
+                n = got</span>
+        }
+        <span class="cov8" title="1">return nil</span>
+}
+
+// watch runs the given function, showing the progress while it runs, and
+// stopping it when no data is copied for the stall time.
+func (pc *podCopy) watch(ctx context.Context, fun func(ctx context.Context) error) error {
+        <span class="cov8" title="1">ctx, cancel := context.WithCancelCause(ctx)
+        defer cancel(nil)
+        res := make(chan error, 1)
+        go func() </span>{ <span class="cov8" title="1">res &lt;- fun(ctx) }</span>()
+        <span class="cov8" title="1">tick := time.NewTicker(200 * time.Millisecond)
+        defer tick.Stop()
+        last, at := pc.done.Load(), time.Now()
+        pc.showLine("")
+        for </span>{
+                <span class="cov8" title="1">select </span>{
+                case err := &lt;-res:
+                        <span class="cov8" title="1">if cause := context.Cause(ctx); cause != nil </span>{
+                                <span class="cov8" title="1">return cause
+</span>                        }
+                        <span class="cov8" title="1">return err</span>
+                case &lt;-tick.C:
+                        <span class="cov8" title="1">if n := pc.done.Load(); n != last </span>{
+                                <span class="cov0" title="0">last, at = n, time.Now()
+</span>                        } else <span class="cov8" title="1">if time.Since(at) &gt; pc.stall </span>{
+                                <span class="cov8" title="1">cancel(fmt.Errorf("no data for %v", pc.stall))
+</span>                        }
+                        <span class="cov8" title="1">pc.showLine("")</span>
+                }
+        }
+}
+
+// output runs the given script, returning its output, trying again if
+// there is an error, unless it is that the source is not a file.
+func (pc *podCopy) output(ctx context.Context, script string) (string, error) {
+        <span class="cov8" title="1">for tries := 1; ; tries++ </span>{
+                <span class="cov8" title="1">var out bytes.Buffer
+</span>                // the marker shows that the output is complete
+                <span class="cov8" title="1">err := pc.run(ctx, "set -e; "+script+"; echo ok", nil, &amp;out)
+                if ctx.Err() != nil </span>{
+                        <span class="cov0" title="0">return "", ctx.Err()
+</span>                }
+                <span class="cov8" title="1">s, complete := strings.CutSuffix(strings.TrimSpace(out.String()), "ok")
+                if err == nil &amp;&amp; complete </span>{
+                        <span class="cov8" title="1">return strings.TrimSpace(s), nil
+</span>                }
+                <span class="cov8" title="1">if err == nil </span>{
+                        <span class="cov0" title="0">err = errors.New("the connection closed early")
+</span>                }
+                <span class="cov8" title="1">var ee *exec.ExitError
+                if errors.As(err, &amp;ee) &amp;&amp; ee.ExitCode() == missingExit </span>{
+                        <span class="cov8" title="1">return "", permanentError{err}
+</span>                }
+                <span class="cov0" title="0">if tries &gt;= pc.maxTries </span>{
+                        <span class="cov0" title="0">return "", err
+</span>                }
+                <span class="cov0" title="0">if err := pc.pause(ctx, tries); err != nil </span>{
+                        <span class="cov0" title="0">return "", err
+</span>                }
+        }
+}
+
+// pause waits after the given number of tries that made no progress.
+func (pc *podCopy) pause(ctx context.Context, tries int) error {
+        <span class="cov8" title="1">select </span>{
+        case &lt;-ctx.Done():
+                <span class="cov0" title="0">return ctx.Err()</span>
+        case &lt;-time.After(pc.wait &lt;&lt; min(tries-1, 4)):
+                <span class="cov8" title="1">return nil</span>
+        }
+}
+
+// showLine shows the progress, if there is a place to show it, drawing
+// its line again, with the given state at the end if it is not empty.
+func (pc *podCopy) showLine(state string) {
+        <span class="cov8" title="1">if pc.show == nil </span>{
+                <span class="cov8" title="1">return
+</span>        }
+        <span class="cov0" title="0">width := 80
+        if w, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil &amp;&amp; w &gt; 20 </span>{
+                <span class="cov0" title="0">width = w
+</span>        }
+        <span class="cov0" title="0">fmt.Fprint(pc.show, "\r"+pc.line(state, time.Since(pc.start), width)+"\033[K")</span>
+}
+
+func (pc *podCopy) clearLine() {
+        <span class="cov8" title="1">if pc.show != nil </span>{
+                <span class="cov0" title="0">fmt.Fprint(pc.show, "\r\033[K")
+</span>        }
+}
+
+// line returns the line that shows the progress after the given time, cut
+// to the given width, as:
+//
+//        45% [=========&gt;          ] 162.0/360.0 MB  2.1 MB/s  1:34  x.wts.gz (2 resumes)
+func (pc *podCopy) line(state string, elapsed time.Duration, width int) string {
+        <span class="cov8" title="1">done := pc.done.Load()
+        frac := 1.0
+        if pc.size &gt; 0 </span>{
+                <span class="cov8" title="1">frac = min(float64(done)/float64(pc.size), 1)
+</span>        }
+        <span class="cov8" title="1">const barWidth = 20
+        bar := strings.Repeat("=", int(frac*barWidth))
+        if len(bar) &lt; barWidth </span>{
+                <span class="cov8" title="1">bar += "&gt;" + strings.Repeat(" ", barWidth-len(bar)-1)
+</span>        }
+        <span class="cov8" title="1">const mb = 1 &lt;&lt; 20
+        s := fmt.Sprintf("%3d%% [%s] %.1f/%.1f MB", int(frac*100), bar, float64(done)/mb, float64(pc.size)/mb)
+        if state != "" </span>{
+                <span class="cov0" title="0">s += "  " + state
+</span>        } else {
+                <span class="cov8" title="1">rate := pc.rate(elapsed)
+                left := "-:--"
+                if rate &gt; 0 </span>{
+                        <span class="cov8" title="1">left = minSec(time.Duration(float64(pc.size-done) / rate * float64(time.Second)))
+</span>                }
+                <span class="cov8" title="1">s += fmt.Sprintf("  %.1f MB/s  %s", rate/mb, left)</span>
+        }
+        <span class="cov8" title="1">s += "  " + pc.name + pc.resumed()
+        if r := []rune(s); len(r) &gt; width-1 </span>{
+                <span class="cov8" title="1">s = string(r[:width-1])
+</span>        }
+        <span class="cov8" title="1">return s</span>
+}
+
+// rate returns the bytes per second of this copy, without those that were
+// there from an earlier one.
+func (pc *podCopy) rate(elapsed time.Duration) float64 {
+        <span class="cov8" title="1">if elapsed &lt;= 0 </span>{
+                <span class="cov0" title="0">return 0
+</span>        }
+        <span class="cov8" title="1">return max(float64(pc.done.Load()-pc.startDone)/elapsed.Seconds(), 0)</span>
+}
+
+func (pc *podCopy) resumed() string {
+        <span class="cov8" title="1">switch pc.resumes </span>{
+        case 0:
+                <span class="cov0" title="0">return ""</span>
+        case 1:
+                <span class="cov0" title="0">return " (1 resume)"</span>
+        }
+        <span class="cov8" title="1">return fmt.Sprintf(" (%d resumes)", pc.resumes)</span>
+}
+
+// summary returns a description of the finished copy.
+func (pc *podCopy) summary() string {
+        <span class="cov0" title="0">el := time.Since(pc.start)
+        return fmt.Sprintf("%.1f MB in %s%s, checksum ok", float64(pc.size)/(1&lt;&lt;20), minSec(el), pc.resumed())
+</span>}
+
+func minSec(d time.Duration) string {
+        <span class="cov8" title="1">return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
+</span>}
+
+// sameSum returns whether the given output of sha256sum is that of r.
+func sameSum(sum string, r io.Reader) (bool, error) {
+        <span class="cov8" title="1">h := sha256.New()
+        if _, err := io.Copy(h, r); err != nil </span>{
+                <span class="cov0" title="0">return false, err
+</span>        }
+        <span class="cov8" title="1">want, _, _ := strings.Cut(sum, " ")
+        return want == hex.EncodeToString(h.Sum(nil)), nil</span>
+}
+
+// countWriter adds the bytes written to n, and keeps the error of w.
+type countWriter struct {
+        w   io.Writer
+        n   *atomic.Int64
+        err error
+}
+
+func (cw *countWriter) Write(b []byte) (int, error) {
+        <span class="cov8" title="1">n, err := cw.w.Write(b)
+        cw.n.Add(int64(n))
+        if err != nil </span>{
+                <span class="cov0" title="0">cw.err = err
+</span>        }
+        <span class="cov8" title="1">return n, err</span>
+}
+
+// countReader adds the bytes read to n.
+type countReader struct {
+        r io.Reader
+        n *atomic.Int64
+}
+
+func (cr *countReader) Read(b []byte) (int, error) {
+        <span class="cov8" title="1">n, err := cr.r.Read(b)
+        cr.n.Add(int64(n))
+        return n, err
+</span>}
+
+// copyTerminal returns stdout if it is a terminal, to show the progress
+// of a copy there, and otherwise nil.
+func copyTerminal() io.Writer {
+        <span class="cov0" title="0">if fi, err := os.Stdout.Stat(); err == nil &amp;&amp; fi.Mode()&amp;os.ModeCharDevice != 0 </span>{
+                <span class="cov0" title="0">return os.Stdout
+</span>        }
+        <span class="cov0" title="0">return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file22" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package main
+
+import (
         "errors"
         "fmt"
         "io"
@@ -5602,7 +6126,7 @@ func OpenJobDir(path string, files ...string) (*tensorfs.Node, error) {
 }
 </pre>
 		
-		<pre class="file" id="file22" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+		<pre class="file" id="file23" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -5723,7 +6247,7 @@ func rewriteImportsInFile(fname string, rws []importRewrite) error {
 }
 </pre>
 		
-		<pre class="file" id="file23" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+		<pre class="file" id="file24" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -6217,7 +6741,7 @@ func (sr *Simmer) projectsTab() {
 }
 </pre>
 		
-		<pre class="file" id="file24" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
+		<pre class="file" id="file25" style="display: none">// Copyright (c) 2026, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -6409,7 +6933,7 @@ func queueJobsTable(podsJSON []byte) (string, error) {
 }
 </pre>
 		
-		<pre class="file" id="file25" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file26" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line results.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -6667,7 +7191,7 @@ func (sr *Simmer) Reset() { //types:add
 }
 </pre>
 		
-		<pre class="file" id="file26" style="display: none">// Copyright (c) 2024, Cogent Core. All rights reserved.
+		<pre class="file" id="file27" style="display: none">// Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -7023,7 +7547,7 @@ func (sr *Simmer) runArgs(run string) string {
 }
 </pre>
 		
-		<pre class="file" id="file27" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file28" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line slurm.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -7283,7 +7807,7 @@ func (sr *Simmer) CancelJobsSlurm(jobs []string) {
 }
 </pre>
 		
-		<pre class="file" id="file28" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
+		<pre class="file" id="file29" style="display: none">// Code generated by "goal build"; DO NOT EDIT.
 //line submit.goal:1
 // Copyright (c) 2024, Cogent Core. All rights reserved.
 // Use of this source code is governed by a BSD-style
@@ -7615,7 +8139,7 @@ func parseSearchN(out string) (int, []string, error) {
 }
 </pre>
 		
-		<pre class="file" id="file29" style="display: none">// Code generated by "core generate -add-types -add-funcs"; DO NOT EDIT.
+		<pre class="file" id="file30" style="display: none">// Code generated by "core generate -add-types -add-funcs"; DO NOT EDIT.
 
 package main
 
